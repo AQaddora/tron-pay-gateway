@@ -10,13 +10,51 @@ import { createRouter } from './http.js'
 
 export { TronClient, NETWORKS } from './tron/client.js'
 export { verifySignature, signPayload } from './webhooks.js'
-export { ValidationError } from './intents.js'
+export { ValidationError, ID_TOKEN } from './intents.js'
 export { toUnits, fromUnits } from './tron/amount.js'
 export { isValidAddress } from './tron/address.js'
 export { deriveAddress, accountXpubFromSeed } from './tron/hd.js'
 export { rateLimit } from './http.js'
+export { INTENT_ID_RE, WEBHOOK_ID_RE } from './ids.js'
+export { intentToJSON, intentToPublicJSON } from './serialize.js'
 
 const MIN_SECRET_LEN = 16
+
+/**
+ * Map the documented GATEWAY_* / TRON_* environment variables (see .env.example)
+ * to createGateway() options. Shared by the standalone server and host apps.
+ * @param {NodeJS.ProcessEnv} env
+ * @param {{ root?: string, mount?: string, port?: number|string }} [o]
+ *   root  directory for the default sqlite file (<root>/data/gateway.db)
+ *   mount path prefix the router is mounted under ('' or '/pay')
+ */
+export function optionsFromEnv(env = process.env, { root = process.cwd(), mount = '', port = env.PORT || 3100 } = {}) {
+  const num = (v, d) => (v === undefined || v === '' ? d : Number(v))
+  const prefix = mount === '/' ? '' : mount
+  return {
+    dbPath: env.GATEWAY_DB_PATH || `${root}/data/gateway.db`,
+    apiKey: env.GATEWAY_API_KEY,
+    webhookSecret: env.GATEWAY_WEBHOOK_SECRET,
+    strategy: env.GATEWAY_STRATEGY || (env.GATEWAY_XPUB ? 'hd' : 'static'),
+    xpub: env.GATEWAY_XPUB,
+    address: env.GATEWAY_ADDRESS,
+    network: env.TRON_NETWORK || 'mainnet',
+    tronApiKey: env.TRON_API_KEY,
+    tronBaseUrl: env.TRON_BASE_URL,
+    requiredConfirmations: num(env.GATEWAY_REQUIRED_CONFIRMATIONS, 19),
+    expiryMinutes: num(env.GATEWAY_EXPIRY_MINUTES, 30),
+    expiredGraceMs: num(env.GATEWAY_EXPIRED_GRACE_HOURS, 24) * 3_600_000,
+    maxAmount: env.GATEWAY_MAX_AMOUNT || undefined,
+    pollIntervalMs: num(env.GATEWAY_POLL_INTERVAL_MS, 10_000),
+    publicUrl: env.GATEWAY_PUBLIC_URL || `http://localhost:${port}${prefix}`,
+    branding: {
+      name: env.GATEWAY_BRAND_NAME || 'TRON Pay',
+      logoUrl: env.GATEWAY_BRAND_LOGO_URL || undefined,
+      accent: env.GATEWAY_BRAND_ACCENT || undefined,
+      supportUrl: env.GATEWAY_SUPPORT_URL || undefined,
+    },
+  }
+}
 
 /**
  * @param {object} o
@@ -70,6 +108,8 @@ export function createGateway(o = {}) {
     intents,
     watcher,
     webhooks,
+    publicUrl,
+    dashboardUrl: `${publicUrl}/dashboard`,
     checkoutUrl,
     /** Begin polling the chain and delivering webhooks. */
     start() {

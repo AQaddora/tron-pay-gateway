@@ -166,6 +166,19 @@ test('dashboard shell and assets are served; unknown routes 404 as JSON under /a
   assert.equal((await missing.json()).error.code, 'not_found')
 })
 
+test('optionsFromEnv maps the documented variables and infers hd from an xpub', async () => {
+  const { optionsFromEnv } = await import('../src/index.js')
+  const o = optionsFromEnv({ GATEWAY_API_KEY: 'k'.repeat(20), GATEWAY_WEBHOOK_SECRET: 's'.repeat(20), GATEWAY_XPUB: 'xpub6abc', TRON_NETWORK: 'nile', GATEWAY_EXPIRED_GRACE_HOURS: '2', GATEWAY_BRAND_NAME: 'Shop' }, { root: '/srv', mount: '/pay', port: 4000 })
+  assert.equal(o.strategy, 'hd')
+  assert.equal(o.dbPath, '/srv/data/gateway.db')
+  assert.equal(o.network, 'nile')
+  assert.equal(o.expiredGraceMs, 2 * 3_600_000)
+  assert.equal(o.publicUrl, 'http://localhost:4000/pay')
+  assert.equal(o.branding.name, 'Shop')
+  assert.equal(o.requiredConfirmations, 19)
+  assert.equal(optionsFromEnv({}, { mount: '/' }).publicUrl, 'http://localhost:3100')
+})
+
 test('createGateway refuses to start without secrets', () => {
   assert.throws(() => createGateway({ dbPath: ':memory:', webhookSecret: 'x', strategy: 'static', address: STATIC, client: new FakeClient() }), /apiKey/)
   assert.throws(() => createGateway({ dbPath: ':memory:', apiKey: 'x'.repeat(20), strategy: 'static', address: STATIC, client: new FakeClient() }), /webhookSecret/)

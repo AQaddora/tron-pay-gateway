@@ -5,7 +5,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import express from 'express'
-import { createGateway } from '../src/index.js'
+import { createGateway, optionsFromEnv } from '../src/index.js'
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -20,35 +20,13 @@ if (existsSync(envFile)) {
   }
 }
 
-const env = process.env
-const num = (v, d) => (v === undefined || v === '' ? d : Number(v))
-const PORT = num(env.PORT, 3100)
-const MOUNT = (env.GATEWAY_MOUNT_PATH || '/').replace(/\/$/, '') || '/'
+const PORT = Number(process.env.PORT || 3100)
+const MOUNT = (process.env.GATEWAY_MOUNT_PATH || '/').replace(/\/$/, '') || '/'
+const PREFIX = MOUNT === '/' ? '' : MOUNT
 
 let gateway
 try {
-  gateway = createGateway({
-    dbPath: env.GATEWAY_DB_PATH || path.join(root, 'data', 'gateway.db'),
-    apiKey: env.GATEWAY_API_KEY,
-    webhookSecret: env.GATEWAY_WEBHOOK_SECRET,
-    strategy: env.GATEWAY_STRATEGY || (env.GATEWAY_XPUB ? 'hd' : 'static'),
-    xpub: env.GATEWAY_XPUB,
-    address: env.GATEWAY_ADDRESS,
-    network: env.TRON_NETWORK || 'mainnet',
-    tronApiKey: env.TRON_API_KEY,
-    tronBaseUrl: env.TRON_BASE_URL,
-    requiredConfirmations: num(env.GATEWAY_REQUIRED_CONFIRMATIONS, 19),
-    expiryMinutes: num(env.GATEWAY_EXPIRY_MINUTES, 30),
-    maxAmount: env.GATEWAY_MAX_AMOUNT,
-    pollIntervalMs: num(env.GATEWAY_POLL_INTERVAL_MS, 10_000),
-    publicUrl: env.GATEWAY_PUBLIC_URL || `http://localhost:${PORT}${MOUNT === '/' ? '' : MOUNT}`,
-    branding: {
-      name: env.GATEWAY_BRAND_NAME || 'TRON Pay',
-      logoUrl: env.GATEWAY_BRAND_LOGO_URL || undefined,
-      accent: env.GATEWAY_BRAND_ACCENT || undefined,
-      supportUrl: env.GATEWAY_SUPPORT_URL || undefined,
-    },
-  })
+  gateway = createGateway(optionsFromEnv(process.env, { root, mount: MOUNT, port: PORT }))
 } catch (err) {
   console.error(`[gateway] configuration error: ${err.message}`)
   console.error('[gateway] see .env.example for the required variables')
@@ -59,12 +37,11 @@ const app = express()
 app.set('trust proxy', 1)
 app.disable('x-powered-by')
 app.use(MOUNT, gateway.router)
-if (MOUNT !== '/') app.get('/', (_req, res) => res.redirect(`${MOUNT}/dashboard`))
-else app.get('/', (_req, res) => res.redirect('/dashboard'))
+app.get('/', (_req, res) => res.redirect(`${PREFIX}/dashboard`))
 
 const server = app.listen(PORT, () => {
-  console.log(`[gateway] listening on http://localhost:${PORT}${MOUNT === '/' ? '' : MOUNT}  (network: ${gateway.client.network}, strategy: ${gateway.intents.config.strategy})`)
-  console.log(`[gateway] dashboard: ${gateway.checkoutUrl('').replace(/\/pay\/$/, '/dashboard')}`)
+  console.log(`[gateway] listening on http://localhost:${PORT}${PREFIX}  (network: ${gateway.client.network}, strategy: ${gateway.intents.config.strategy})`)
+  console.log(`[gateway] dashboard: ${gateway.dashboardUrl}`)
   gateway.start()
 })
 

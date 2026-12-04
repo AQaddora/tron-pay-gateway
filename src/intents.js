@@ -11,7 +11,7 @@
 import { newId } from './ids.js'
 import { toUnits, assertAsset } from './tron/amount.js'
 import { isValidAddress } from './tron/address.js'
-import { deriveAddress, isValidXpub } from './tron/hd.js'
+import { createAddressDeriver, isValidXpub } from './tron/hd.js'
 
 export class ValidationError extends Error {
   constructor(message, field) {
@@ -23,6 +23,8 @@ export class ValidationError extends Error {
 }
 
 export const STRATEGIES = ['hd', 'static']
+/** Literal token merchants may embed in reference/successUrl/cancelUrl; replaced with the new intent id. */
+export const ID_TOKEN = '{id}'
 const MAX_TAG_UNITS = 9_999n // tag lives in the last four decimals: up to 0.009999
 const MAX_METADATA_BYTES = 4096
 const MAX_REFERENCE_LEN = 200
@@ -75,6 +77,8 @@ export function validateConfig(config = {}) {
  */
 export function createIntentService({ store, webhooks, now = Date.now, config }) {
   const cfg = validateConfig(config)
+  const deriveAddress = cfg.strategy === 'hd' ? createAddressDeriver(cfg.xpub) : null
+  const fill = (value, id) => (typeof value === 'string' ? value.replaceAll(ID_TOKEN, id) : value)
 
   function pickExpectedUnits(amountUnits, asset, t) {
     if (cfg.strategy === 'hd') return amountUnits
@@ -121,12 +125,15 @@ export function createIntentService({ store, webhooks, now = Date.now, config })
         throw new ValidationError(`expiresInMinutes must be between 1 and ${MAX_EXPIRY_MINUTES}`, 'expiresInMinutes')
       }
 
-      // Validate everything before consuming an HD index or an amount tag.
-      const reference = validateText(input.reference, 'reference', MAX_REFERENCE_LEN)
+      // Validate everything before consuming an HD index or an amount tag. The
+      // id is minted first so "{id}" tokens can be filled in (e.g. a success URL
+      // that needs to know which order it belongs to).
+      const id = newId('pi')
+      const reference = validateText(fill(input.reference, id), 'reference', MAX_REFERENCE_LEN)
       const description = validateText(input.description, 'description', MAX_DESCRIPTION_LEN)
       const webhookUrl = validateUrl(input.webhookUrl, 'webhookUrl')
-      const successUrl = validateUrl(input.successUrl, 'successUrl')
-      const cancelUrl = validateUrl(input.cancelUrl, 'cancelUrl')
+      const successUrl = validateUrl(fill(input.successUrl, id), 'successUrl')
+      const cancelUrl = validateUrl(fill(input.cancelUrl, id), 'cancelUrl')
 
       const t = now()
       const expectedUnits = pickExpectedUnits(amountUnits, asset, t)
@@ -134,11 +141,11 @@ export function createIntentService({ store, webhooks, now = Date.now, config })
       let addressIndex = null
       if (cfg.strategy === 'hd') {
         addressIndex = store.nextAddressIndex()
-        address = deriveAddress(cfg.xpub, addressIndex)
+        address = deriveAddress(addressIndex)
       }
 
       return store.insertIntent({
-        id: newId('pi'),
+        id,
         status: 'pending',
         asset,
         amountUnits,
@@ -169,8 +176,7 @@ export function createIntentService({ store, webhooks, now = Date.now, config })
     /** Mark pending intents past their expiry as expired. Returns how many flipped. */
     expireDue(t = now()) {
       let n = 0
-      for (const intent of store.listIntents({ status: 'pending', limit: 1000 })) {
-        if (intent.expiresAt > t) continue
+      for (const intent of store.pendingExpiredBefore(t)) {
         const updated = store.updateIntent(intent.id, { status: 'expired' }, t)
         webhooks?.enqueue(updated, 'payment.expired')
         n++

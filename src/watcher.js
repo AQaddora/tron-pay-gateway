@@ -10,14 +10,30 @@
 
 const DEFAULTS = {
   pollIntervalMs: 10_000,
+  /** parallel TronGrid requests per tick */
+  concurrency: 4,
   /** tolerate clocks/blocks slightly behind the order creation time */
   timestampSkewMs: 10 * 60_000,
 }
 
+/** Run `fn` over `items` with at most `limit` in flight. */
+async function mapConcurrent(items, limit, fn) {
+  const results = new Array(items.length)
+  let next = 0
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const i = next++
+      results[i] = await fn(items[i], i)
+    }
+  })
+  await Promise.all(workers)
+  return results
+}
+
 export function createWatcher({ store, client, intents, webhooks, now = Date.now, log = console.log, config = {} }) {
   // Expired intents stay watched (and keep their amount tag reserved) for the
-  // grace window configured on the intent service, so both sides agree.
-  const cfg = { ...DEFAULTS, expiredGraceMs: intents.config.expiredGraceMs, ...config }
+  // grace window configured on the intent service — one source of truth.
+  const cfg = { ...DEFAULTS, ...config, expiredGraceMs: intents.config.expiredGraceMs }
   const stats = { ticks: 0, errors: 0, lastError: null, lastTickAt: null, matched: 0, unmatched: 0 }
   let timer = null
   let inFlight = null
@@ -56,8 +72,7 @@ export function createWatcher({ store, client, intents, webhooks, now = Date.now
     return info && info.success ? info.blockNumber : null
   }
 
-  function settle(intent, t) {
-    const payments = store.paymentsForIntent(intent.id)
+  function settle(intent, payments, t) {
     if (payments.length === 0) return
     const confirmedPayments = payments.filter((p) => p.confirmations >= intent.requiredConfirmations)
     const confirmedSum = confirmedPayments.reduce((a, p) => a + p.valueUnits, 0n)
@@ -104,19 +119,27 @@ export function createWatcher({ store, client, intents, webhooks, now = Date.now
           if (!groups.has(key)) groups.set(key, [])
           groups.get(key).push(i)
         }
-        const touched = new Map()
-        for (const [key, group] of groups) {
+        // One query for every known payment of every active intent.
+        const paymentsByIntent = store.paymentsForIntents(active.map((i) => i.id))
+        const knownTx = new Map()
+        for (const list of paymentsByIntent.values()) for (const p of list) knownTx.set(p.txId, p)
+        const touched = new Set()
+
+        // Addresses are independent: poll a few at a time (TronGrid rate limits are per key).
+        await mapConcurrent([...groups], cfg.concurrency, async ([key, group]) => {
           const [address, asset] = key.split('|')
           const minTimestamp = Math.min(...group.map((i) => i.createdAt)) - cfg.timestampSkewMs
           const transfers = await fetchTransfers(address, asset, minTimestamp)
+          const matched = []
           for (const transfer of transfers) {
             const intent = matchIntent(transfer, group)
-            if (!intent) {
-              stats.unmatched++
-              continue
-            }
-            const known = store.paymentsForIntent(intent.id).find((p) => p.txId === transfer.txId)
-            const blockNumber = await resolveBlock(transfer, known)
+            if (intent) matched.push({ transfer, intent })
+            else stats.unmatched++
+          }
+          const blocks = await mapConcurrent(matched, cfg.concurrency, ({ transfer }) => resolveBlock(transfer, knownTx.get(transfer.txId)))
+          matched.forEach(({ transfer, intent }, i) => {
+            const known = knownTx.get(transfer.txId)
+            const blockNumber = blocks[i]
             const confirmations = Number.isInteger(blockNumber) ? Math.max(head - blockNumber + 1, 0) : 0
             store.upsertPayment({
               txId: transfer.txId,
@@ -132,14 +155,12 @@ export function createWatcher({ store, client, intents, webhooks, now = Date.now
               seenAt: known?.seenAt ?? t,
             })
             if (!known) stats.matched++
-            touched.set(intent.id, intent)
-          }
+            touched.add(intent.id)
+          })
           // Expired intents with confirmed partial money must still be settled (-> underpaid).
-          for (const i of group) {
-            if (!touched.has(i.id) && i.status === 'confirming') touched.set(i.id, i)
-          }
-        }
-        for (const [id] of touched) settle(store.getIntent(id), t)
+          for (const i of group) if (i.status === 'confirming') touched.add(i.id)
+        })
+        for (const id of touched) settle(store.getIntent(id), store.paymentsForIntent(id), t)
       }
       stats.lastError = null
     } catch (err) {

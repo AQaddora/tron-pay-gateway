@@ -80,6 +80,15 @@ test('static strategy: unique amount tags are assigned per address+asset while i
   assert.notEqual(f.expectedUnits, 10_000_000n)
 })
 
+test('{id} token is filled into reference and URLs at creation time', () => {
+  const { svc } = hdService()
+  const a = svc.create({ amount: '1', reference: 'order-{id}', successUrl: 'https://m.test/thanks?pi={id}', cancelUrl: 'https://m.test/cancel/{id}' })
+  assert.equal(a.reference, `order-${a.id}`)
+  assert.equal(a.successUrl, `https://m.test/thanks?pi=${a.id}`)
+  assert.equal(a.cancelUrl, `https://m.test/cancel/${a.id}`)
+  assert.equal(svc.create({ amount: '1' }).successUrl, null)
+})
+
 test('hd strategy: invalid input does not consume an address index', () => {
   const { svc, store } = hdService()
   assert.throws(() => svc.create({ amount: '1', reference: 'x'.repeat(300) }), ValidationError)

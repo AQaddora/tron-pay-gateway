@@ -54,7 +54,7 @@ export class WebhookDispatcher {
    * @param {import('./tron/client.js').TronClient} [opts.client] for explorer links in payloads
    * @param {(msg: string, meta?: object) => void} [opts.log]
    */
-  constructor({ store, secret, fetch: fetchImpl, now, maxAttempts = BACKOFF_MS.length, timeoutMs = 10_000, client, log }) {
+  constructor({ store, secret, fetch: fetchImpl, now, maxAttempts = BACKOFF_MS.length, timeoutMs = 10_000, concurrency = 5, client, log }) {
     if (!secret) throw new Error('webhooks: a signing secret is required')
     this.store = store
     this.secret = secret
@@ -62,6 +62,7 @@ export class WebhookDispatcher {
     this.now = now || Date.now
     this.maxAttempts = maxAttempts
     this.timeoutMs = timeoutMs
+    this.concurrency = concurrency
     this.client = client
     this.log = log || (() => {})
   }
@@ -116,8 +117,15 @@ export class WebhookDispatcher {
   async deliverDue() {
     const now = this.now()
     const summary = { delivered: 0, retried: 0, failed: 0 }
-    for (const w of this.store.dueWebhooks(now)) {
-      const result = await this.#attempt(w)
+    const due = this.store.dueWebhooks(now)
+    // Deliveries are independent rows; a slow merchant must not serialise the rest.
+    const results = []
+    for (let i = 0; i < due.length; i += this.concurrency) {
+      const batch = due.slice(i, i + this.concurrency)
+      results.push(...(await Promise.all(batch.map((w) => this.#attempt(w)))))
+    }
+    due.forEach((w, i) => {
+      const result = results[i]
       const attempts = w.attempts + 1
       if (result.ok) {
         this.store.updateWebhook(w.id, { status: 'delivered', attempts, lastStatus: result.status, lastError: null, deliveredAt: this.now(), nextAttemptAt: null })
@@ -132,7 +140,7 @@ export class WebhookDispatcher {
         this.store.updateWebhook(w.id, { attempts, lastStatus: result.status, lastError: result.error, nextAttemptAt: this.now() + delay })
         summary.retried++
       }
-    }
+    })
     return summary
   }
 }

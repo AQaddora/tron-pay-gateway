@@ -20,14 +20,23 @@ export function publicKeyToAddress(publicKey) {
   return fromEvmHex(Buffer.from(hash.subarray(12)).toString('hex'))
 }
 
-/** Derive deposit address `0/index` under an account xpub. */
-export function deriveAddress(xpub, index) {
-  if (!Number.isInteger(index) || index < 0 || index > MAX_INDEX) {
-    throw new Error(`hd: index must be an integer in [0, ${MAX_INDEX}]`)
+/**
+ * Build a deriver for an account xpub. Parsing the xpub and deriving the
+ * external chain (0) happen once; each call then costs a single child step.
+ */
+export function createAddressDeriver(xpub) {
+  const chain = HDKey.fromExtendedKey(xpub).deriveChild(0)
+  return (index) => {
+    if (!Number.isInteger(index) || index < 0 || index > MAX_INDEX) {
+      throw new Error(`hd: index must be an integer in [0, ${MAX_INDEX}]`)
+    }
+    return publicKeyToAddress(chain.deriveChild(index).publicKey)
   }
-  const account = HDKey.fromExtendedKey(xpub)
-  const child = account.deriveChild(0).deriveChild(index)
-  return publicKeyToAddress(child.publicKey)
+}
+
+/** Derive deposit address `0/index` under an account xpub (one-off helper; use createAddressDeriver in loops). */
+export function deriveAddress(xpub, index) {
+  return createAddressDeriver(xpub)(index)
 }
 
 export function isValidXpub(xpub) {

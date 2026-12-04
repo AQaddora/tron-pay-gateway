@@ -86,6 +86,28 @@ test('nextAddressIndex increments atomically and persists', () => {
   assert.equal(store.nextAddressIndex(), 2)
 })
 
+test('intents: pendingExpiredBefore returns only pending rows past expiry, oldest first', () => {
+  const store = openStore(':memory:')
+  store.insertIntent(base({ id: 'a', expiresAt: NOW - 5 }))
+  store.insertIntent(base({ id: 'b', expiresAt: NOW - 10 }))
+  store.insertIntent(base({ id: 'c', expiresAt: NOW + 10 }))
+  store.insertIntent(base({ id: 'd', expiresAt: NOW - 10, status: 'confirming' }))
+  assert.deepEqual(store.pendingExpiredBefore(NOW).map((r) => r.id), ['b', 'a'])
+})
+
+test('payments: paymentsForIntents batches many intents into one map', () => {
+  const store = openStore(':memory:')
+  store.insertIntent(base({ id: 'a' }))
+  store.insertIntent(base({ id: 'b' }))
+  const p = { txId: 'aa'.repeat(32), intentId: 'a', asset: 'USDT', from: 'TFrom', to: 'TTo', valueUnits: 5n, blockNumber: null, timestamp: NOW, confirmations: 0, confirmed: false, seenAt: NOW }
+  store.upsertPayment(p)
+  store.upsertPayment({ ...p, txId: 'bb'.repeat(32), intentId: 'a', timestamp: NOW + 1 })
+  const map = store.paymentsForIntents(['a', 'b'])
+  assert.deepEqual(map.get('a').map((x) => x.txId.slice(0, 2)), ['aa', 'bb'])
+  assert.deepEqual(map.get('b'), [])
+  assert.equal(store.paymentsForIntents([]).size, 0)
+})
+
 test('payments: upsert is idempotent per tx and lists by intent', () => {
   const store = openStore(':memory:')
   store.insertIntent(base())

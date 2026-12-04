@@ -111,7 +111,7 @@ const bool = (v) => v === 1 || v === true
 
 function encodeValue(key, value) {
   if (key === 'metadata') return JSON.stringify(value ?? {})
-  if (key === 'paidLate' || key === 'confirmed') return value ? 1 : 0
+  if (key === 'paidLate') return value ? 1 : 0
   if (typeof value === 'bigint') return value
   return value ?? null
 }
@@ -188,6 +188,17 @@ export function openStore(file) {
   db.pragma('foreign_keys = ON')
   db.exec(SCHEMA)
 
+  // Dynamic SQL (filters, partial updates) is prepared once per distinct string.
+  const cache = new Map()
+  const prep = (sql) => {
+    let stmt = cache.get(sql)
+    if (!stmt) {
+      stmt = db.prepare(sql)
+      cache.set(sql, stmt)
+    }
+    return stmt
+  }
+
   const q = {
     insertIntent: db.prepare(`
       INSERT INTO intents (id, status, asset, amount_units, expected_units, received_units, address, address_index, strategy,
@@ -197,6 +208,7 @@ export function openStore(file) {
         @reference, @description, @metadata, @webhook_url, @success_url, @cancel_url, @confirmations, @required_confirmations,
         @paid_late, @created_at, @updated_at, @expires_at, @paid_at)`),
     getIntent: db.prepare('SELECT * FROM intents WHERE id = ?'),
+    pendingExpiredBefore: db.prepare("SELECT * FROM intents WHERE status = 'pending' AND expires_at <= ? ORDER BY expires_at ASC"),
     activeIntents: db.prepare(`
       SELECT * FROM intents
       WHERE status IN ('pending', 'confirming')
@@ -220,6 +232,10 @@ export function openStore(file) {
     getWebhook: db.prepare('SELECT * FROM webhook_deliveries WHERE id = ?'),
     dueWebhooks: db.prepare(`
       SELECT * FROM webhook_deliveries WHERE status = 'pending' AND next_attempt_at <= ? ORDER BY next_attempt_at ASC LIMIT 50`),
+    countByStatus: db.prepare('SELECT status, COUNT(*) AS n FROM intents GROUP BY status'),
+    paidVolume: db.prepare("SELECT asset, SUM(received_units) AS v FROM intents WHERE status = 'paid' GROUP BY asset"),
+    paidSince: db.prepare("SELECT asset, COUNT(*) AS n, SUM(received_units) AS v FROM intents WHERE status = 'paid' AND paid_at >= ? GROUP BY asset"),
+    paidDaily: db.prepare("SELECT date(paid_at / 1000, 'unixepoch') AS day, asset, COUNT(*) AS n, SUM(received_units) AS v FROM intents WHERE status = 'paid' AND paid_at >= ? GROUP BY day, asset"),
     getMeta: db.prepare('SELECT value FROM meta WHERE key = ?'),
     setMeta: db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'),
   }
@@ -241,7 +257,7 @@ export function openStore(file) {
       params[key] = encodeValue(key, value)
     }
     if (sets.length === 0) return
-    db.prepare(`UPDATE ${table} SET ${sets.join(', ')} WHERE ${idColumn} = @__id`).run(params)
+    prep(`UPDATE ${table} SET ${sets.join(', ')} WHERE ${idColumn} = @__id`).run(params)
   }
 
   return {
@@ -283,15 +299,15 @@ export function openStore(file) {
     },
     listIntents({ status, limit = 50, offset = 0 } = {}) {
       const where = status ? 'WHERE status = @status' : ''
-      return db
-        .prepare(`SELECT * FROM intents ${where} ORDER BY created_at DESC, id DESC LIMIT @limit OFFSET @offset`)
+      return prep(`SELECT * FROM intents ${where} ORDER BY created_at DESC, id DESC LIMIT @limit OFFSET @offset`)
         .all({ status, limit, offset })
         .map(rowToIntent)
     },
     countIntents({ status } = {}) {
       const where = status ? 'WHERE status = @status' : ''
-      return db.prepare(`SELECT COUNT(*) AS n FROM intents ${where}`).get({ status }).n
+      return prep(`SELECT COUNT(*) AS n FROM intents ${where}`).get({ status }).n
     },
+    pendingExpiredBefore: (t) => q.pendingExpiredBefore.all(t).map(rowToIntent),
     activeIntents({ now = Date.now(), expiredGraceMs = 0 } = {}) {
       return q.activeIntents.all({ cutoff: now - expiredGraceMs }).map(rowToIntent)
     },
@@ -318,6 +334,16 @@ export function openStore(file) {
       })
     },
     paymentsForIntent: (intentId) => q.paymentsForIntent.all(intentId).map(rowToPayment),
+    /** Map<intentId, Payment[]> for many intents in one query. */
+    paymentsForIntents(intentIds) {
+      const out = new Map(intentIds.map((id) => [id, []]))
+      if (intentIds.length === 0) return out
+      const marks = intentIds.map(() => '?').join(',')
+      for (const r of prep(`SELECT * FROM payments WHERE intent_id IN (${marks}) ORDER BY block_timestamp ASC`).all(...intentIds)) {
+        out.get(r.intent_id).push(rowToPayment(r))
+      }
+      return out
+    },
 
     // ── webhooks ─────────────────────────────────────────────────────────
     insertWebhook(w) {
@@ -338,8 +364,7 @@ export function openStore(file) {
     dueWebhooks: (now = Date.now()) => q.dueWebhooks.all(now).map(rowToWebhook),
     listWebhooks({ intentId, limit = 100 } = {}) {
       const where = intentId ? 'WHERE intent_id = @intentId' : ''
-      return db
-        .prepare(`SELECT * FROM webhook_deliveries ${where} ORDER BY created_at DESC LIMIT @limit`)
+      return prep(`SELECT * FROM webhook_deliveries ${where} ORDER BY created_at DESC LIMIT @limit`)
         .all({ intentId, limit })
         .map(rowToWebhook)
     },
@@ -347,16 +372,14 @@ export function openStore(file) {
     // ── dashboard ────────────────────────────────────────────────────────
     stats(now = Date.now()) {
       const byStatus = {}
-      for (const r of db.prepare('SELECT status, COUNT(*) AS n FROM intents GROUP BY status').all()) byStatus[r.status] = r.n
+      for (const r of q.countByStatus.all()) byStatus[r.status] = r.n
       const paidVolume = { USDT: 0n, TRX: 0n }
-      for (const r of db.prepare("SELECT asset, SUM(received_units) AS v FROM intents WHERE status = 'paid' GROUP BY asset").all()) {
+      for (const r of q.paidVolume.all()) {
         paidVolume[r.asset] = BigInt(r.v ?? 0)
       }
       const since = now - 86_400_000
       const paid24h = { count: 0, USDT: 0n, TRX: 0n }
-      for (const r of db
-        .prepare("SELECT asset, COUNT(*) AS n, SUM(received_units) AS v FROM intents WHERE status = 'paid' AND paid_at >= ? GROUP BY asset")
-        .all(since)) {
+      for (const r of q.paidSince.all(since)) {
         paid24h.count += r.n
         paid24h[r.asset] = BigInt(r.v ?? 0)
       }
@@ -369,9 +392,7 @@ export function openStore(file) {
         daily.push({ date: d.toISOString().slice(0, 10), count: 0, USDT: 0n, TRX: 0n })
       }
       const byDay = new Map(daily.map((d) => [d.date, d]))
-      for (const r of db
-        .prepare("SELECT date(paid_at / 1000, 'unixepoch') AS day, asset, COUNT(*) AS n, SUM(received_units) AS v FROM intents WHERE status = 'paid' AND paid_at >= ? GROUP BY day, asset")
-        .all(start - 86_400_000)) {
+      for (const r of q.paidDaily.all(start - 86_400_000)) {
         const d = byDay.get(r.day)
         if (!d) continue
         d.count += r.n
