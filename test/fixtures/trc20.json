@@ -1,0 +1,41 @@
+{
+ "data": [
+  {
+   "transaction_id": "fff794d570637c87eb797ea7f19c1014f7590e95f372340b86ff9fda5ec3e259",
+   "token_info": {
+    "symbol": "USDT",
+    "address": "TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf",
+    "decimals": 6,
+    "name": "Tether USD"
+   },
+   "block_timestamp": 1796411844000,
+   "from": "TPRnpaN7TD6ro7en8DdAyUASCPoa7eSGpn",
+   "to": "TCtQo98CgmhvnkmNNMN8NF9TSoTUPcBjda",
+   "type": "Transfer",
+   "value": "1000000"
+  },
+  {
+   "transaction_id": "6c10a685504cf5ac87f6a6de046ab972f787a7169757ed689dacbcbc06033d1e",
+   "token_info": {
+    "symbol": "USDT",
+    "address": "TXYZopYRdj2D9XRtbG411XZZ3kM5VkAeBf",
+    "decimals": 6,
+    "name": "Tether USD"
+   },
+   "block_timestamp": 1790862756000,
+   "from": "TSLaMdGRtuEy6vRFvYdDV5UhBSp8jg51Cm",
+   "to": "TCtQo98CgmhvnkmNNMN8NF9TSoTUPcBjda",
+   "type": "Transfer",
+   "value": "1000000"
+  }
+ ],
+ "success": true,
+ "meta": {
+  "at": 1796411924117,
+  "fingerprint": "fp1",
+  "links": {
+   "next": "https://nile.trongrid.io/page2"
+  },
+  "page_size": 2
+ }
+}

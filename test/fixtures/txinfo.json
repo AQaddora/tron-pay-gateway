@@ -1,0 +1,11 @@
+{
+ "id": "fff794d570637c87eb797ea7f19c1014f7590e95f372340b86ff9fda5ec3e259",
+ "blockNumber": 73288512,
+ "blockTimeStamp": 1796411844000,
+ "receipt": {
+  "energy_fee": 1860900,
+  "energy_usage_total": 18609,
+  "net_fee": 539000,
+  "result": "SUCCESS"
+ }
+}
