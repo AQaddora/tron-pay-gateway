@@ -20,6 +20,8 @@ https://api.aqaddoura.com/pay/api/v1/…           merchant API
 
 ## Front (`front/`)
 
+![store](images/store.png)
+
 - `/store` — product grid; "Pay with USDT / TRX" posts to `/api/store/checkout` and redirects the browser to `checkoutUrl`.
 - `/store/thanks?pi=…` — polls the gateway's public endpoint and shows the receipt.
 
