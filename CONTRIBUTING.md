@@ -24,7 +24,7 @@ npm run test:coverage     # same, with node's coverage report
 npm run test:live         # read-only replay of a real Nile USDT transfer (needs internet, no funds)
 ```
 
-Layout: `test/<module>.test.js` mirrors `src/` (http, intents, watcher, webhooks, store, and the `tron/` modules). HTTP tests use `createGateway({ dbPath: ':memory:', client: fakeClient, fetch: fakeFetch, now })`; nothing in the unit suite touches the network or the clock.
+Layout: `test/<module>.test.js` mirrors `src/` (http, intents, watcher, webhooks, store, keys, client = `sdk.test.js`, docs, and the `tron/` modules); `test/example-store.test.js` runs `examples/sample-store/` end to end; the MCP server has its own suite in `mcp/` (`cd mcp && npm test`). HTTP tests use `createGateway({ dbPath: ':memory:', client: fakeClient, fetch: fakeFetch, now })`; nothing in the unit suite touches the network or the clock.
 
 **Changing anything that reads TronGrid?** Capture a new fixture from `https://nile.trongrid.io` into `test/fixtures/` and extend `test/client.test.js`, then run `npm run test:live` once to prove the real API still matches.
 
@@ -33,7 +33,7 @@ Layout: `test/<module>.test.js` mirrors `src/` (http, intents, watcher, webhooks
 ## Making a change
 
 1. Branch from `main`.
-2. Write the test, make it pass, keep the diff focused. Update `docs/API.md` / `docs/WEBHOOKS.md` / `.env.example` in the same PR when the wire format or configuration changes.
+2. Write the test, make it pass, keep the diff focused. Update `docs/API.md` / `docs/WEBHOOKS.md` / `.env.example` in the same PR when the wire format or configuration changes; `docs/SDK.md` + `src/client.d.ts` when the client changes; `docs/MCP.md` when a tool changes. A new doc goes into `src/docs.js` (then `npm run llms`) so `llms.txt` lists it.
 3. Run `npm test` in `gateway/` **and** `npm test` in `../server` (the first live store integrates the package by path and will catch API breaks).
 4. Open a pull request against `main`. Title: what changed, in the imperative. Body: what, how you verified it, what is left. CI (`.github/workflows/gateway-ci.yml`) must be green.
 5. Commits in English, present tense, scoped (`watcher: …`, `docs: …`).

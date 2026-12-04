@@ -1,0 +1,39 @@
+# tron-pay-gateway
+
+> Self-hosted, open-source (MIT) payment gateway for TRON: accept USDT (TRC-20) and TRX with a deposit address or unique amount per order, confirmation tracking, signed webhooks, a hosted checkout and a merchant dashboard. Receive-only: no private key on the server. Integrate over HTTP, the JS/TS SDK (tron-pay-gateway/client) or the MCP server; keys are scoped so an agent or a store backend only ever holds what it needs.
+
+Key facts for agents:
+
+- Merchant API lives under `<mount>/api/v1/*`, bearer-authenticated. Use a scoped key (`payments:create`, `payments:read`) for anything automated; the master key only mints keys.
+- `POST /api/v1/payments` creates a payment intent and returns `checkoutUrl`; `"{id}"` in `reference`/`successUrl`/`cancelUrl` becomes the new intent id.
+- Statuses: `pending → confirming → paid`; `expired` (can still turn `paid` with `paidLate: true`) and `underpaid` (terminal). Fulfil on `paid` only.
+- Webhooks are signed `t=…,v1=hmac-sha256(secret, "t.rawBody")`; verify the raw bytes, dedupe on `x-tron-gateway-delivery`, then re-fetch the intent before high-value fulfilment.
+- Every response and `/health` carry `network`; assert `mainnet` before taking real money.
+
+## Start here
+
+- [Integrate a store as an agent](https://raw.githubusercontent.com/AQaddora/tron-pay-gateway/main/docs/AGENTS.md): The recipe: scoped key, SDK or MCP, webhook verification, what never to do. Read this first.
+- [README](https://raw.githubusercontent.com/AQaddora/tron-pay-gateway/main/README.md): What the gateway is, quick start on the Nile testnet, how it works, library use.
+
+## Reference
+
+- [HTTP API](https://raw.githubusercontent.com/AQaddora/tron-pay-gateway/main/docs/API.md): Every endpoint, request and response shape, error codes, scopes.
+- [JS/TS SDK](https://raw.githubusercontent.com/AQaddora/tron-pay-gateway/main/docs/SDK.md): GatewayClient (tron-pay-gateway/client): methods, errors, waitFor, parseWebhook, TypeScript types.
+- [MCP server](https://raw.githubusercontent.com/AQaddora/tron-pay-gateway/main/docs/MCP.md): tron-pay-gateway-mcp: tools create_payment_intent, get_payment_intent, list_payments, gateway_health; client config snippets; safety model.
+- [Scoped API keys](https://raw.githubusercontent.com/AQaddora/tron-pay-gateway/main/docs/KEYS.md): Master vs scoped keys, the five scopes, minting with the CLI or the API, rotation, where keys may live.
+- [Webhooks](https://raw.githubusercontent.com/AQaddora/tron-pay-gateway/main/docs/WEBHOOKS.md): Events, signature scheme, retry schedule, verification in Node, Python and PHP.
+
+## Operate
+
+- [Deploy](https://raw.githubusercontent.com/AQaddora/tron-pay-gateway/main/docs/DEPLOY.md): systemd + nginx, mainnet checklist, backups, TronGrid keys, own node.
+- [Integration example: aqaddoura.com store](https://raw.githubusercontent.com/AQaddora/tron-pay-gateway/main/docs/INTEGRATION.md): How the first live store is wired, in-process.
+- [Security policy](https://raw.githubusercontent.com/AQaddora/tron-pay-gateway/main/SECURITY.md): Scope, reporting, operator hardening checklist.
+
+## Design
+
+- [Architecture](https://raw.githubusercontent.com/AQaddora/tron-pay-gateway/main/ARCHITECTURE.md): Design record: stack, payment flow, data model, security model, decisions log.
+
+## Optional
+
+- [Everything in one file](https://raw.githubusercontent.com/AQaddora/tron-pay-gateway/main/docs/llms-full.txt): all of the above concatenated, for a single fetch.
+- [Public repository](https://github.com/AQaddora/tron-pay-gateway): source, issues, releases.

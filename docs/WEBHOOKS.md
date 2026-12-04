@@ -39,6 +39,18 @@ user-agent: tron-pay-gateway/0.1
 
 ### Node
 
+With the SDK, `parseWebhook` verifies and parses in one step and throws `GatewayError('bad_signature')` otherwise:
+
+```js
+import { parseWebhook } from 'tron-pay-gateway/client'
+app.post('/hooks/tron', express.raw({ type: 'application/json' }), (req, res) => {
+  const event = parseWebhook({ secret, header: req.get('x-tron-gateway-signature'), body: req.body.toString() }) // throws on a bad signature
+  res.sendStatus(200)
+})
+```
+
+Or the boolean verifier alone:
+
 ```js
 import { verifySignature } from 'tron-pay-gateway/webhooks'
 app.post('/hooks/tron', express.raw({ type: 'application/json' }), (req, res) => {

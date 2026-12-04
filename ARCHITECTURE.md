@@ -68,7 +68,8 @@ The gateway is **receive-only**. No hot wallet, no private key, no mnemonic in t
 
 | Secret | Use | Rules |
 | --- | --- | --- |
-| `GATEWAY_API_KEY` | merchant API + dashboard (`Authorization: Bearer` or `x-api-key`) | ≥ 16 chars or refuse to start; constant-time compare; never logged; dashboard keeps it in `sessionStorage` |
+| `GATEWAY_API_KEY` | master key: merchant API + dashboard + minting scoped keys (`Authorization: Bearer` or `x-api-key`) | ≥ 16 chars or refuse to start; constant-time compare; never logged; dashboard keeps it in `sessionStorage`; stays on the gateway host and the operator's machine |
+| scoped keys (`gwk_…`, table `api_keys`) | what stores, CI jobs and agents hold: a subset of the merchant API per key (D18) | ≈ 206 bits random; only the SHA-256 is stored, plaintext shown once; scopes checked on every endpoint; revocation immediate; `keys:manage` is not grantable; `lastUsedAt` for hygiene (`docs/KEYS.md`) |
 | `GATEWAY_WEBHOOK_SECRET` | HMAC for outbound webhooks | ≥ 16 chars; the merchant backend holds the same value; rotate both sides together |
 | `TRON_API_KEY` | TronGrid rate limits | optional, read-only |
 
@@ -139,7 +140,12 @@ gateway/
 | D15 | Pre-solidity transfers are re-read and dropped on reorg/failure; `paid` is final | trust the unconfirmed feed; un-pay orders | §3 |
 | D16 | TRX memo = intent id matches ahead of amount | ignore memo | §3 |
 | D17 | Append-only `intent_events` audit trail, exposed on the merchant API | logs only | §4 |
+| D18 | Scoped API keys minted from the master key, hashed at rest, key management master-only | one key for everything; keys with `keys:manage` | §5.2 |
+| D19 | Typed HTTP client `tron-pay-gateway/client` + stdio MCP server in `mcp/` (separate package, own deps); webhook target pinned by the operator | clients in several languages; MCP inside the core package; model-chosen webhook URLs | §2 |
+| D20 | The gateway serves its own docs: `/llms.txt`, `/docs/*.md`, `/docs/llms-full.txt`, rendered from one list (`src/docs.js`) | docs only on GitHub (the monorepo is private) | §2 |
 
 ## 9. Later (decided, not built)
 
-Typed HTTP client `tron-pay-gateway/client`; address-pool strategy; multiple API keys; other TRC-20 tokens via config; `meta.schema_version` + migration runner; opt-in refund module in its own process; `git subtree split` + npm publish when a second merchant appears.
+Address-pool strategy; per-key limits (max amount, allowed webhook hosts) on scoped keys; other TRC-20 tokens via config; `meta.schema_version` + migration runner; opt-in refund module in its own process; npm publish of `tron-pay-gateway` and `tron-pay-gateway-mcp` when a second merchant appears.
+
+Built since the first draft: typed HTTP client (D19), multiple API keys as scoped keys (D18), self-served docs + `llms.txt` (D20).

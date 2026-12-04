@@ -102,7 +102,7 @@ export function createGateway(o = {}) {
   const publicUrl = (o.publicUrl || '').replace(/\/$/, '')
   const checkoutUrl = (id) => `${publicUrl}/pay/${id}`
   const branding = { name: 'TRON Pay', ...(o.branding || {}) }
-  const router = createRouter({ store, client, intents, webhooks, watcher, keys, apiKey: o.apiKey, branding, checkoutUrl, log })
+  const router = createRouter({ store, client, intents, webhooks, watcher, keys, apiKey: o.apiKey, branding, checkoutUrl, publicUrl, log })
 
   return {
     router,

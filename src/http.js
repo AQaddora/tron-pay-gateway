@@ -12,6 +12,7 @@ import { intentToJSON, intentToPublicJSON, eventToJSON } from './serialize.js'
 import { fromUnits } from './tron/amount.js'
 import { INTENT_ID_RE, WEBHOOK_ID_RE } from './ids.js'
 import { KEY_ID_RE } from './keys.js'
+import { DOCS, PACKAGE_ROOT, renderLlmsTxt, renderLlmsFull } from './docs.js'
 
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public')
 const QR_CACHE_MAX = 500
@@ -52,7 +53,7 @@ function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
 }
 
-export function createRouter({ store, client, intents, webhooks, watcher, keys, apiKey, branding, checkoutUrl, log }) {
+export function createRouter({ store, client, intents, webhooks, watcher, keys, apiKey, branding, checkoutUrl, publicUrl, log }) {
   const router = Router()
   const checkoutTemplate = readFileSync(path.join(PUBLIC_DIR, 'checkout.html'), 'utf8')
   const dashboardTemplate = readFileSync(path.join(PUBLIC_DIR, 'dashboard.html'), 'utf8')
@@ -143,6 +144,25 @@ export function createRouter({ store, client, intents, webhooks, watcher, keys, 
     res.send(dashboardTemplate.replaceAll('__BASE__', escapeHtml(req.baseUrl)).replaceAll('__BRAND__', escapeHtml(branding?.name || 'TRON Pay Gateway')))
   })
   router.use('/assets', serveStatic(PUBLIC_DIR, { index: false, maxAge: '1h' }))
+
+  // ── docs for humans and agents ───────────────────────────────────────
+  // llms.txt links are absolute under the mount's public URL, so an agent
+  // that knows only the gateway's address can fetch every doc from it.
+  const sendText = (res, type, body) => {
+    res.setHeader('content-type', `${type}; charset=utf-8`)
+    res.setHeader('access-control-allow-origin', '*')
+    res.setHeader('cache-control', 'public, max-age=300')
+    res.send(body)
+  }
+  router.get('/llms.txt', (req, res) => sendText(res, 'text/plain', renderLlmsTxt(publicUrl || `${req.protocol}://${req.get('host')}${req.baseUrl}`)))
+  router.get('/docs/llms-full.txt', (_req, res) => sendText(res, 'text/plain', renderLlmsFull()))
+  const docFiles = new Map(DOCS.map((d) => [d.file.replace(/^docs\//, ''), d.file]))
+  router.get('/docs/:name', (req, res, next) => {
+    const file = docFiles.get(req.params.name)
+    if (!file) return next()
+    sendText(res, 'text/markdown', readFileSync(path.join(PACKAGE_ROOT, file), 'utf8'))
+  })
+  router.use('/docs/images', serveStatic(path.join(PACKAGE_ROOT, 'docs', 'images'), { index: false, maxAge: '1d' }))
 
   // ── merchant API ─────────────────────────────────────────────────────
   const api = Router()

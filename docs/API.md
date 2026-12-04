@@ -4,19 +4,35 @@ All paths are relative to where the router is mounted (`/` for the standalone se
 
 ## Authentication
 
-Merchant endpoints under `/api/v1/*` (except `/api/v1/public/*`) require the API key:
+Merchant endpoints under `/api/v1/*` (except `/api/v1/public/*`) require an API key:
 
 ```
-Authorization: Bearer <GATEWAY_API_KEY>
+Authorization: Bearer <key>
 ```
-or `X-Api-Key: <GATEWAY_API_KEY>`. Missing/invalid → `401 { "error": { "code": "unauthorized" } }`.
+or `X-Api-Key: <key>`. Missing/invalid/revoked → `401 { "error": { "code": "unauthorized" } }`.
+
+Two kinds of key work here:
+
+- the **master key** (`GATEWAY_API_KEY` from the environment) — everything, including key management;
+- a **scoped key** (`gwk_…`, minted from the master key) — only the endpoints its scopes cover; anything else → `403 { "error": { "code": "insufficient_scope", "message": "this endpoint requires scope payments:read" } }`.
+
+| scope | endpoints |
+| --- | --- |
+| `payments:create` | `POST /api/v1/payments` |
+| `payments:read` | `GET /api/v1/payments`, `GET /api/v1/payments/:id`, `GET /api/v1/payments/:id/events` |
+| `webhooks:read` | `GET /api/v1/webhooks`, `GET /api/v1/payments/:id/webhooks` |
+| `webhooks:redeliver` | `POST /api/v1/webhooks/:id/redeliver` |
+| `stats:read` | `GET /api/v1/stats` |
+| *(master only)* | `/api/v1/keys` |
+
+How to mint, store and rotate keys: [KEYS.md](KEYS.md). A typed client for all of this: [SDK.md](SDK.md).
 
 ## Errors
 
 ```json
 { "error": { "code": "validation_error", "message": "amount must be greater than zero", "field": "amount" } }
 ```
-Codes: `validation_error` (400), `bad_request` (400), `unauthorized` (401), `not_found` (404), `rate_limited` (429), `internal_error` (500).
+Codes: `validation_error` (400), `bad_request` (400), `unauthorized` (401), `insufficient_scope` (403), `not_found` (404), `rate_limited` (429), `internal_error` (500).
 
 ## Objects
 
@@ -85,8 +101,8 @@ Live orders win over expired ones in the grace window. Once a transfer is credit
 
 Returns `201 PaymentIntent`. Validation runs before any address index or amount tag is consumed.
 
-### `GET /api/v1/payments?status=&limit=50&offset=0` — list
-→ `{ items: PaymentIntent[], total, limit, offset }` newest first.
+### `GET /api/v1/payments?status=&reference=&limit=50&offset=0` — list
+→ `{ items: PaymentIntent[], total, limit, offset }` newest first. `reference` is an exact match on the value you passed at creation (after `{id}` substitution) — the way to find your order again when a create response was lost. `limit` 1 … 200.
 
 ### `GET /api/v1/payments/:id` — fetch (includes `payments[]` and `events[]`)
 
@@ -99,6 +115,20 @@ Returns `201 PaymentIntent`. Validation runs before any address index or amount 
 ### `GET /api/v1/webhooks?limit=100` — recent deliveries across all intents
 
 ### `POST /api/v1/webhooks/:id/redeliver` — queue a delivery again (status → `pending`)
+
+### Keys (master key only)
+
+#### `POST /api/v1/keys` — mint a scoped key
+```json
+{ "name": "shop backend", "scopes": ["payments:create", "payments:read"] }
+```
+→ `201 { id: "ak_…", name, prefix: "gwk_abcd1234", scopes, createdAt, lastUsedAt: null, revokedAt: null, key: "gwk_…" }` — `key` is the plaintext and is **never returned again**.
+
+#### `GET /api/v1/keys` — list
+→ `{ items: ApiKey[] }` (no secrets; `prefix` identifies a key).
+
+#### `DELETE /api/v1/keys/:id` — revoke
+→ the key with `revokedAt` set. Immediate; requests with that key get `401` from then on.
 
 ### `GET /api/v1/stats` — dashboard numbers
 ```json
@@ -115,6 +145,12 @@ Returns `201 PaymentIntent`. Validation runs before any address index or amount 
 - `GET /pay/:id/qr.svg` — QR of the deposit address
 - `GET /dashboard` — merchant dashboard (asks for the API key client-side)
 - `GET /health` — `{ ok, network, strategy, requiredConfirmations, watcher }`
+
+### Documentation (no key)
+
+- `GET /llms.txt` — index of this documentation for agents ([llmstxt.org](https://llmstxt.org)); every link is absolute under the gateway's public URL
+- `GET /docs/llms-full.txt` — all docs in one file
+- `GET /docs/<name>.md` — `AGENTS.md`, `API.md`, `SDK.md`, `MCP.md`, `KEYS.md`, `WEBHOOKS.md`, `DEPLOY.md`, `INTEGRATION.md`, `README.md`, `ARCHITECTURE.md`, `SECURITY.md` as `text/markdown`
 
 ## Polling vs webhooks
 

@@ -41,7 +41,8 @@
     "dev": "node --watch bin/server.js",
     "test": "node --test \"test/*.test.js\"",
     "test:live": "TRON_LIVE=1 node --test test/live.nile.test.js",
-    "test:coverage": "node --test --experimental-test-coverage \"test/*.test.js\""
+    "test:coverage": "node --test --experimental-test-coverage \"test/*.test.js\"",
+    "llms": "node scripts/build-llms.js"
   },
   "keywords": [
     "tron",

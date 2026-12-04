@@ -11,6 +11,7 @@ Self-hosted, open-source payment gateway for **TRON**. Accept **USDT (TRC-20)** 
 - **Hosted checkout page** — QR code, copy buttons, live confirmation progress, countdown, success/expired/underpaid states, merchant branding.
 - **Merchant dashboard** — stats, 14-day chart, searchable payment list, detail drawer, webhook log with resend.
 - **One dependency-light Node package** — Express + SQLite; runs standalone or mounted inside an existing Express app.
+- **Built for agents too** — scoped API keys, a typed JS/TS client (`tron-pay-gateway/client`), an MCP server, and `llms.txt` + markdown docs served by the gateway itself, so an AI agent can wire a store without ever seeing a master secret.
 - **MIT licensed.** Tested with Node's built-in test runner, including a live replay against the Nile testnet.
 
 | Checkout | Paid | Dashboard |
@@ -152,13 +153,45 @@ app.post('/hooks/tron', express.raw({ type: 'application/json' }), (req, res) =>
 })
 ```
 
+## Talk to a running gateway
+
+Your shop is not the same process as the gateway? Use the typed client, with a **scoped** key:
+
+```js
+import { GatewayClient, parseWebhook } from 'tron-pay-gateway/client'
+
+const gw = new GatewayClient({ baseUrl: 'https://api.your-shop.example/pay', apiKey: process.env.GATEWAY_API_KEY })
+const pi = await gw.payments.create({ amount: '25', reference: 'order-1042', successUrl: 'https://your-shop.example/thanks?pi={id}' })
+redirect(pi.checkoutUrl)
+// later
+const fresh = await gw.payments.get(pi.id)            // or gw.payments.waitFor(pi.id)
+const event = parseWebhook({ secret, header: req.get('x-tron-gateway-signature'), body: rawBody }) // throws on a bad signature
+```
+
+Mint that key on the gateway host — it can create and read payments and nothing else:
+
+```bash
+node bin/apikeys.js create --name "shop backend" --scopes payments:create,payments:read
+```
+
+### For AI agents
+
+- **`llms.txt`** — every running gateway serves its own documentation index at `<mount>/llms.txt` (and all docs at `<mount>/docs/*.md`, everything in one file at `<mount>/docs/llms-full.txt`). Point an agent at it.
+- **MCP server** — [`mcp/`](mcp/) exposes `create_payment_intent`, `get_payment_intent`, `list_payments` and `gateway_health` over stdio with a scoped key read from the environment; the model never sees the key and cannot change the webhook target. Setup for Claude Code / Claude Desktop / Cursor: [`docs/MCP.md`](docs/MCP.md).
+- **Recipe** — [`docs/AGENTS.md`](docs/AGENTS.md) is the step-by-step an agent follows to integrate a store safely; [`examples/sample-store/`](examples/sample-store/) is the finished result with tests.
+
 ---
 
 ## Reference
 
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) — design record: stack, payment flow, data model, security model, network switch, repo layout, decisions log
-- [`docs/API.md`](docs/API.md) — every endpoint, request and response shape
+- [`docs/AGENTS.md`](docs/AGENTS.md) — integrate a store as an agent: scoped key, SDK or MCP, webhook verification, what never to do
+- [`docs/API.md`](docs/API.md) — every endpoint, request and response shape, scopes
+- [`docs/SDK.md`](docs/SDK.md) — `GatewayClient` (`tron-pay-gateway/client`): methods, errors, `waitFor`, `parseWebhook`, TypeScript types
+- [`docs/MCP.md`](docs/MCP.md) — the MCP server: tools, configuration, client snippets, safety model
+- [`docs/KEYS.md`](docs/KEYS.md) — master vs scoped keys, the five scopes, minting, rotation
 - [`docs/WEBHOOKS.md`](docs/WEBHOOKS.md) — events, signature scheme, retry schedule, verification in Node/Python/PHP
+- [`llms.txt`](llms.txt) — the documentation index for agents (also served live at `<mount>/llms.txt`)
 - [`docs/DEPLOY.md`](docs/DEPLOY.md) — systemd + nginx, mainnet checklist, backups, TronGrid keys, running your own node
 - [`docs/INTEGRATION.md`](docs/INTEGRATION.md) — how aqaddoura.com wires its store to the gateway
 - [`.env.example`](.env.example) — all configuration, documented
@@ -168,10 +201,12 @@ app.post('/hooks/tron', express.raw({ type: 'application/json' }), (req, res) =>
 Contributions welcome — see [`CONTRIBUTING.md`](CONTRIBUTING.md); security reports go through [`SECURITY.md`](SECURITY.md).
 
 ```bash
-npm test                 # unit + HTTP tests (node:test, no network)
+npm test                 # unit + HTTP + SDK + sample-store tests (node:test, no network)
 npm run test:live        # read-only replay against the Nile testnet (needs internet)
 npm run test:coverage
 npm run dev              # standalone server with --watch
+npm run llms             # regenerate llms.txt after adding a doc to src/docs.js
+(cd mcp && npm test)     # MCP server suite
 ```
 
 Layout and the reasons behind it: [`ARCHITECTURE.md`](ARCHITECTURE.md#7-repo-layout-and-the-public-repo).
