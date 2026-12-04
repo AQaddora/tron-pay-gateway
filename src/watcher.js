@@ -2,11 +2,18 @@
 //   1. expires stale intents,
 //   2. polls TronGrid for incoming transfers to every address that still has
 //      an open order (plus recently expired ones, so late payers are honoured),
-//   3. matches transfers to intents, tracks confirmations and moves intents
-//      through pending -> confirming -> paid (or underpaid),
-//   4. flushes due webhooks.
+//   3. matches transfers to intents (by memo, then by exact amount / address),
+//      tracks confirmations and moves intents through
+//      pending -> confirming -> paid (or underpaid),
+//   4. re-checks not-yet-final transfers that disappeared from the feeds and
+//      drops the ones the node no longer knows (reorg) or reports as failed,
+//      reverting the intent to pending / expired,
+//   5. flushes due webhooks.
+// Every matched transfer, drop and status transition is appended to the
+// intent's event log (store.logEvent), so the chain of custody is auditable.
 // Nothing here is time-critical: TRON produces a block every 3s and solidity
 // takes ~19 blocks, so polling every few seconds is plenty.
+import { fromUnits } from './tron/amount.js'
 
 const DEFAULTS = {
   pollIntervalMs: 10_000,
@@ -30,13 +37,17 @@ async function mapConcurrent(items, limit, fn) {
   return results
 }
 
+const OPEN = new Set(['pending', 'confirming', 'expired'])
+
 export function createWatcher({ store, client, intents, webhooks, now = Date.now, log = console.log, config = {} }) {
   // Expired intents stay watched (and keep their amount tag reserved) for the
   // grace window configured on the intent service — one source of truth.
   const cfg = { ...DEFAULTS, ...config, expiredGraceMs: intents.config.expiredGraceMs }
-  const stats = { ticks: 0, errors: 0, lastError: null, lastTickAt: null, matched: 0, unmatched: 0 }
+  const stats = { ticks: 0, errors: 0, lastError: null, lastTickAt: null, matched: 0, unmatched: 0, dropped: 0 }
   let timer = null
   let inFlight = null
+
+  const event = (intentId, type, at, data) => store.logEvent({ intentId, type, at, data })
 
   async function fetchTransfers(address, asset, minTimestamp) {
     const get = asset === 'USDT' ? client.getTrc20Transfers.bind(client) : client.getTrxTransfers.bind(client)
@@ -52,27 +63,119 @@ export function createWatcher({ store, client, intents, webhooks, now = Date.now
   }
 
   function matchIntent(transfer, candidates) {
-    const eligible = candidates.filter((i) => i.status !== 'paid' && i.status !== 'underpaid' && transfer.timestamp >= i.createdAt - cfg.timestampSkewMs)
+    const eligible = candidates.filter((i) => OPEN.has(i.status) && transfer.timestamp >= i.createdAt - cfg.timestampSkewMs)
     if (eligible.length === 0) return null
     // Live orders win over expired ones that happen to share the address/amount,
     // but an expired order still gets its late payment when no live one matches.
     const live = eligible.filter((i) => i.status !== 'expired')
+    // A memo naming the order (TRX transfers carry one; TRC-20 cannot) is the
+    // customer telling us exactly which order they are paying — it beats the amount.
+    const memo = typeof transfer.memo === 'string' ? transfer.memo.trim() : ''
+    if (memo) {
+      const named = live.find((i) => i.id === memo) ?? eligible.find((i) => i.id === memo)
+      if (named) return named
+    }
     const exact = (pool) => pool.find((i) => i.expectedUnits === transfer.valueUnits)
     if (eligible[0].strategy === 'static') return exact(live) ?? exact(eligible) ?? null
     // hd: the address is unique to one order; if several ever share it, prefer the exact amount, then the oldest live one.
     return exact(live) ?? exact(eligible) ?? live[0] ?? eligible[0]
   }
 
-  async function resolveBlock(transfer, known) {
-    if (Number.isInteger(transfer.blockNumber)) return transfer.blockNumber
-    if (known && Number.isInteger(known.blockNumber)) return known.blockNumber
-    if (!transfer.confirmed) return null
+  /**
+   * Where a transfer sits on chain. The block of a final payment (enough
+   * confirmations) is reused; anything younger is re-read from the node, since
+   * a fork can still move it (or drop it) until it solidifies.
+   * @returns {Promise<{blockNumber: number|null, failed: boolean}>}
+   */
+  async function locate(transfer, known) {
+    if (Number.isInteger(transfer.blockNumber)) return { blockNumber: transfer.blockNumber, failed: false }
+    if (known?.confirmed && !known.dropped && Number.isInteger(known.blockNumber)) return { blockNumber: known.blockNumber, failed: false }
+    if (!transfer.confirmed) return { blockNumber: null, failed: false }
     const info = await client.getTransactionInfo(transfer.txId)
-    return info && info.success ? info.blockNumber : null
+    if (!info) return { blockNumber: null, failed: false }
+    return { blockNumber: info.blockNumber, failed: !info.success }
   }
 
-  function settle(intent, payments, t) {
-    if (payments.length === 0) return
+  const confirmationsAt = (head, blockNumber) => (Number.isInteger(blockNumber) ? Math.max(head - blockNumber + 1, 0) : 0)
+
+  function recordPayment({ transfer, intent, known, blockNumber, head, t }) {
+    const confirmations = confirmationsAt(head, blockNumber)
+    store.upsertPayment({
+      txId: transfer.txId,
+      intentId: intent.id,
+      asset: transfer.asset,
+      from: transfer.from,
+      to: transfer.to,
+      valueUnits: transfer.valueUnits,
+      blockNumber,
+      timestamp: transfer.timestamp,
+      confirmations,
+      confirmed: confirmations >= intent.requiredConfirmations,
+      dropped: false,
+      seenAt: known?.seenAt ?? t,
+    })
+    const data = { txId: transfer.txId, from: transfer.from, amount: fromUnits(transfer.valueUnits), blockNumber, confirmations }
+    if (!known) {
+      stats.matched++
+      event(intent.id, 'payment.seen', t, data)
+    } else if (known.dropped) {
+      event(intent.id, 'payment.revived', t, data)
+    }
+  }
+
+  function dropPayment(payment, t, reason) {
+    store.markPaymentDropped(payment.txId, true)
+    stats.dropped++
+    event(payment.intentId, 'payment.dropped', t, { txId: payment.txId, amount: fromUnits(payment.valueUnits), reason })
+    log('payment dropped', { id: payment.intentId, txId: payment.txId, reason })
+  }
+
+  /** Known, not-yet-final payments that the feeds no longer list: ask the node whether they still exist. */
+  async function recheckMissing(group, paymentsByIntent, seen, head, t, touched) {
+    const missing = []
+    for (const i of group) {
+      for (const p of paymentsByIntent.get(i.id) ?? []) if (!p.dropped && !p.confirmed && !seen.has(p.txId)) missing.push(p)
+    }
+    await mapConcurrent(missing, cfg.concurrency, async (p) => {
+      const info = await client.getTransactionInfo(p.txId)
+      if (!info || !info.success) {
+        dropPayment(p, t, info ? 'failed' : 'unknown to node')
+      } else {
+        const confirmations = confirmationsAt(head, info.blockNumber)
+        store.upsertPayment({ ...p, blockNumber: info.blockNumber, confirmations, confirmed: confirmations >= intentById(group, p.intentId).requiredConfirmations })
+      }
+      touched.add(p.intentId)
+    })
+  }
+
+  const intentById = (group, id) => group.find((i) => i.id === id)
+
+  function transition(intent, status, patch, t, data) {
+    const updated = store.updateIntent(intent.id, { ...patch, status }, t)
+    event(intent.id, `payment.${status}`, t, data)
+    return updated
+  }
+
+  /** Every live payment is gone (reorg / failed): the order is open again, or back to expired. */
+  function revert(intent, t) {
+    const patch = { receivedUnits: 0n, confirmations: 0 }
+    const status = t > intent.expiresAt ? 'expired' : 'pending'
+    const updated = store.updateIntent(intent.id, { ...patch, status }, t)
+    event(intent.id, 'payment.reverted', t, { to: status })
+    log('intent reverted', { id: intent.id, to: status })
+    // An order that was already reported expired must not be reported twice.
+    if (status === 'expired' && !store.eventsForIntent(intent.id).some((e) => e.type === 'payment.expired')) {
+      event(intent.id, 'payment.expired', t)
+      webhooks.enqueue(updated, 'payment.expired')
+    }
+  }
+
+  function settle(intent, allPayments, t) {
+    const payments = allPayments.filter((p) => !p.dropped)
+    if (payments.length === 0) {
+      if (intent.status === 'confirming') revert(intent, t)
+      return
+    }
     const confirmedPayments = payments.filter((p) => p.confirmations >= intent.requiredConfirmations)
     const confirmedSum = confirmedPayments.reduce((a, p) => a + p.valueUnits, 0n)
     const slowest = Math.min(...payments.map((p) => p.confirmations))
@@ -86,20 +189,21 @@ export function createWatcher({ store, client, intents, webhooks, now = Date.now
       // Late = the money arrived after expiry (an expired order may already have moved to
       // `confirming` while the transfer was unconfirmed, so the status alone is not enough).
       const paidLate = intent.status === 'expired' || payments.some((p) => p.timestamp > intent.expiresAt)
-      const updated = store.updateIntent(intent.id, { ...patch, status: 'paid', paidAt: t, paidLate }, t)
+      const received = fromUnits(confirmedSum)
+      const updated = transition(intent, 'paid', { ...patch, paidAt: t, paidLate }, t, { received, expected: fromUnits(intent.expectedUnits), late: paidLate, txIds: confirmedPayments.map((p) => p.txId) })
       webhooks.enqueue(updated, 'payment.paid', { payments })
       log('intent paid', { id: intent.id, asset: intent.asset, received: confirmedSum.toString(), late: updated.paidLate })
       return
     }
     const allConfirmed = confirmedPayments.length === payments.length
     if (allConfirmed && confirmedSum > 0n && t > intent.expiresAt) {
-      const updated = store.updateIntent(intent.id, { ...patch, status: 'underpaid' }, t)
+      const updated = transition(intent, 'underpaid', patch, t, { received: fromUnits(confirmedSum), expected: fromUnits(intent.expectedUnits) })
       webhooks.enqueue(updated, 'payment.underpaid', { payments })
       log('intent underpaid', { id: intent.id, expected: intent.expectedUnits.toString(), received: confirmedSum.toString() })
       return
     }
     if (intent.status !== 'confirming') {
-      const updated = store.updateIntent(intent.id, { ...patch, status: 'confirming' }, t)
+      const updated = transition(intent, 'confirming', patch, t, { received: fromUnits(confirmedSum), confirmations: slowest })
       webhooks.enqueue(updated, 'payment.confirming', { payments })
       return
     }
@@ -134,31 +238,27 @@ export function createWatcher({ store, client, intents, webhooks, now = Date.now
           const transfers = await fetchTransfers(address, asset, minTimestamp)
           const matched = []
           for (const transfer of transfers) {
-            const intent = matchIntent(transfer, group)
-            if (intent) matched.push({ transfer, intent })
-            else stats.unmatched++
-          }
-          const blocks = await mapConcurrent(matched, cfg.concurrency, ({ transfer }) => resolveBlock(transfer, knownTx.get(transfer.txId)))
-          matched.forEach(({ transfer, intent }, i) => {
             const known = knownTx.get(transfer.txId)
-            const blockNumber = blocks[i]
-            const confirmations = Number.isInteger(blockNumber) ? Math.max(head - blockNumber + 1, 0) : 0
-            store.upsertPayment({
-              txId: transfer.txId,
-              intentId: intent.id,
-              asset: transfer.asset,
-              from: transfer.from,
-              to: transfer.to,
-              valueUnits: transfer.valueUnits,
-              blockNumber,
-              timestamp: transfer.timestamp,
-              confirmations,
-              confirmed: confirmations >= intent.requiredConfirmations,
-              seenAt: known?.seenAt ?? t,
-            })
-            if (!known) stats.matched++
+            // A tx already credited to an order stays with it (idempotent across ticks).
+            const intent = known ? intentById(group, known.intentId) : matchIntent(transfer, group)
+            if (intent) matched.push({ transfer, intent, known })
+            else if (!known) stats.unmatched++
+          }
+          const located = await mapConcurrent(matched, cfg.concurrency, ({ transfer, known }) => locate(transfer, known))
+          const seen = new Set()
+          matched.forEach(({ transfer, intent, known }, i) => {
+            seen.add(transfer.txId)
             touched.add(intent.id)
+            const { blockNumber, failed } = located[i]
+            if (!failed) {
+              recordPayment({ transfer, intent, known, blockNumber, head, t })
+              return
+            }
+            // Reverted on chain: keep a row for the audit trail, but never count it.
+            if (!known) recordPayment({ transfer, intent, known, blockNumber, head, t })
+            if (!known?.dropped) dropPayment({ txId: transfer.txId, intentId: intent.id, valueUnits: transfer.valueUnits }, t, 'failed')
           })
+          await recheckMissing(group, paymentsByIntent, seen, head, t, touched)
           // Expired intents with confirmed partial money must still be settled (-> underpaid).
           for (const i of group) if (i.status === 'confirming') touched.add(i.id)
         })

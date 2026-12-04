@@ -178,6 +178,7 @@ export function createIntentService({ store, webhooks, now = Date.now, config })
       let n = 0
       for (const intent of store.pendingExpiredBefore(t)) {
         const updated = store.updateIntent(intent.id, { status: 'expired' }, t)
+        store.logEvent({ intentId: intent.id, type: 'payment.expired', at: t })
         webhooks?.enqueue(updated, 'payment.expired')
         n++
       }

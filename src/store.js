@@ -46,9 +46,21 @@ const SCHEMA = `
     block_timestamp INTEGER NOT NULL,
     confirmations INTEGER NOT NULL DEFAULT 0,
     confirmed INTEGER NOT NULL DEFAULT 0,
+    dropped INTEGER NOT NULL DEFAULT 0,
     seen_at INTEGER NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_payments_intent ON payments(intent_id);
+
+  -- Append-only audit trail per intent: every matched transfer, every status
+  -- transition, every dropped (reorged / failed) transaction.
+  CREATE TABLE IF NOT EXISTS intent_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    intent_id TEXT NOT NULL REFERENCES intents(id) ON DELETE CASCADE,
+    type TEXT NOT NULL,
+    data TEXT NOT NULL DEFAULT '{}',
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_events_intent ON intent_events(intent_id, id);
 
   CREATE TABLE IF NOT EXISTS webhook_deliveries (
     id TEXT PRIMARY KEY,
@@ -72,6 +84,9 @@ const SCHEMA = `
     value TEXT NOT NULL
   );
 `
+
+/** [table, column, ddl] added after the first release; applied to databases created before them. */
+const ADDED_COLUMNS = [['payments', 'dropped', 'INTEGER NOT NULL DEFAULT 0']]
 
 const INTENT_FIELDS = {
   status: 'status',
@@ -156,9 +171,16 @@ function rowToPayment(r) {
     timestamp: r.block_timestamp,
     confirmations: r.confirmations,
     confirmed: bool(r.confirmed),
+    dropped: bool(r.dropped),
     seenAt: r.seen_at,
   }
 }
+
+function rowToEvent(r) {
+  return { id: r.id, intentId: r.intent_id, type: r.type, data: JSON.parse(r.data || '{}'), at: r.created_at }
+}
+
+const jsonWithBigInt = (v) => JSON.stringify(v ?? {}, (_k, x) => (typeof x === 'bigint' ? x.toString() : x))
 
 function rowToWebhook(r) {
   if (!r) return null
@@ -187,6 +209,9 @@ export function openStore(file) {
   db.pragma('journal_mode = WAL')
   db.pragma('foreign_keys = ON')
   db.exec(SCHEMA)
+  for (const [table, column, ddl] of ADDED_COLUMNS) {
+    if (!db.pragma(`table_info(${table})`).some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`)
+  }
 
   // Dynamic SQL (filters, partial updates) is prepared once per distinct string.
   const cache = new Map()
@@ -219,13 +244,17 @@ export function openStore(file) {
       WHERE address = @address AND asset = @asset
         AND (status IN ('pending', 'confirming') OR (status = 'expired' AND expires_at > @cutoff))`),
     upsertPayment: db.prepare(`
-      INSERT INTO payments (tx_id, intent_id, asset, from_address, to_address, value_units, block_number, block_timestamp, confirmations, confirmed, seen_at)
-      VALUES (@tx_id, @intent_id, @asset, @from_address, @to_address, @value_units, @block_number, @block_timestamp, @confirmations, @confirmed, @seen_at)
+      INSERT INTO payments (tx_id, intent_id, asset, from_address, to_address, value_units, block_number, block_timestamp, confirmations, confirmed, dropped, seen_at)
+      VALUES (@tx_id, @intent_id, @asset, @from_address, @to_address, @value_units, @block_number, @block_timestamp, @confirmations, @confirmed, @dropped, @seen_at)
       ON CONFLICT(tx_id) DO UPDATE SET
         block_number = excluded.block_number,
         confirmations = excluded.confirmations,
-        confirmed = excluded.confirmed`),
+        confirmed = excluded.confirmed,
+        dropped = excluded.dropped`),
+    markPaymentDropped: db.prepare('UPDATE payments SET dropped = ? WHERE tx_id = ?'),
     paymentsForIntent: db.prepare('SELECT * FROM payments WHERE intent_id = ? ORDER BY block_timestamp ASC'),
+    insertEvent: db.prepare('INSERT INTO intent_events (intent_id, type, data, created_at) VALUES (@intent_id, @type, @data, @created_at)'),
+    eventsForIntent: db.prepare('SELECT * FROM intent_events WHERE intent_id = ? ORDER BY id ASC'),
     insertWebhook: db.prepare(`
       INSERT INTO webhook_deliveries (id, intent_id, event, url, payload, status, attempts, next_attempt_at, created_at)
       VALUES (@id, @intent_id, @event, @url, @payload, 'pending', 0, @next_attempt_at, @created_at)`),
@@ -330,9 +359,11 @@ export function openStore(file) {
         block_timestamp: p.timestamp,
         confirmations: p.confirmations ?? 0,
         confirmed: p.confirmed ? 1 : 0,
+        dropped: p.dropped ? 1 : 0,
         seen_at: p.seenAt,
       })
     },
+    markPaymentDropped: (txId, dropped = true) => q.markPaymentDropped.run(dropped ? 1 : 0, txId),
     paymentsForIntent: (intentId) => q.paymentsForIntent.all(intentId).map(rowToPayment),
     /** Map<intentId, Payment[]> for many intents in one query. */
     paymentsForIntents(intentIds) {
@@ -344,6 +375,12 @@ export function openStore(file) {
       }
       return out
     },
+
+    // ── events ───────────────────────────────────────────────────────────
+    logEvent({ intentId, type, at, data }) {
+      q.insertEvent.run({ intent_id: intentId, type, data: jsonWithBigInt(data), created_at: at })
+    },
+    eventsForIntent: (intentId) => q.eventsForIntent.all(intentId).map(rowToEvent),
 
     // ── webhooks ─────────────────────────────────────────────────────────
     insertWebhook(w) {
