@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="robots" content="noindex" />
+<title>__TITLE__</title>
+<link rel="stylesheet" href="__BASE__/assets/gateway.css" />
+<style>
+  :root { --accent: __ACCENT__; }
+  .wrap { max-width: 520px; margin: 0 auto; padding: 32px 16px 64px; }
+  .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; color: var(--ink-2); font-size: 14px; }
+  .brand img { height: 28px; width: auto; border-radius: 6px; }
+  .brand strong { color: var(--ink); font-weight: 600; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 24px; box-shadow: 0 30px 80px rgba(0,0,0,0.45); }
+  .head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+  .amount { font-size: 40px; font-weight: 800; letter-spacing: -0.02em; line-height: 1; margin: 4px 0 0; font-variant-numeric: tabular-nums; }
+  .amount small { font-size: 18px; font-weight: 700; color: var(--ink-2); margin-left: 6px; }
+  .desc { color: var(--ink-2); font-size: 14px; margin-top: 8px; }
+  .timer { text-align: right; font-size: 12px; color: var(--ink-2); }
+  .timer b { display: block; font-size: 20px; color: var(--ink); font-variant-numeric: tabular-nums; }
+  .qr { margin: 24px auto 16px; width: 220px; height: 220px; padding: 10px; background: #fff; border-radius: 14px; display: grid; place-items: center; position: relative; }
+  .qr img { width: 100%; height: 100%; display: block; }
+  .qr .badge { position: absolute; inset: auto auto -12px 50%; transform: translateX(-50%); background: var(--accent); color: #fff; font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 999px; letter-spacing: 0.08em; text-transform: uppercase; white-space: nowrap; }
+  .field { margin-top: 14px; }
+  .field label { display: block; font-size: 11px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--ink-3); margin-bottom: 6px; }
+  .copy { display: flex; align-items: center; gap: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+  .copy code { flex: 1; font-family: var(--mono); font-size: 13px; word-break: break-all; color: var(--ink); }
+  .copy button { flex: none; background: transparent; border: 1px solid var(--border); color: var(--ink-2); border-radius: 8px; padding: 6px 10px; font-size: 12px; }
+  .copy button:hover { color: var(--ink); border-color: var(--accent); }
+  .copy button.done { color: var(--good); border-color: var(--good); }
+  .note { font-size: 13px; color: var(--ink-2); margin-top: 16px; line-height: 1.5; padding: 12px 14px; border-radius: 10px; background: color-mix(in oklab, var(--accent) 10%, transparent); border: 1px solid color-mix(in oklab, var(--accent) 30%, transparent); }
+  .note strong { color: var(--ink); }
+  .steps { list-style: none; margin: 24px 0 0; padding: 0; display: grid; gap: 10px; }
+  .steps li { display: flex; align-items: center; gap: 12px; font-size: 14px; color: var(--ink-3); }
+  .steps li .dot { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--border); display: grid; place-items: center; font-size: 12px; flex: none; }
+  .steps li.active { color: var(--ink); }
+  .steps li.active .dot { border-color: var(--accent); color: var(--accent); }
+  .steps li.done { color: var(--ink-2); }
+  .steps li.done .dot { background: var(--good); border-color: var(--good); color: #fff; }
+  .steps li .sub { margin-left: auto; font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .progress { height: 6px; background: var(--surface); border-radius: 999px; overflow: hidden; margin-top: 10px; }
+  .progress > div { height: 100%; width: 0; background: var(--accent); border-radius: 999px; transition: width 0.6s ease; }
+  .state { display: none; text-align: center; padding: 20px 0 4px; }
+  .state h2 { margin: 12px 0 6px; font-size: 24px; }
+  .state p { color: var(--ink-2); margin: 0 0 18px; font-size: 14px; }
+  .state .icon { width: 72px; height: 72px; border-radius: 50%; margin: 0 auto; display: grid; place-items: center; font-size: 34px; }
+  .state.paid .icon { background: color-mix(in oklab, var(--good) 20%, transparent); color: var(--good); }
+  .state.expired .icon, .state.underpaid .icon { background: color-mix(in oklab, var(--critical) 18%, transparent); color: var(--critical); }
+  .state.underpaid .icon { color: var(--serious); background: color-mix(in oklab, var(--serious) 18%, transparent); }
+  .txlist { text-align: left; font-size: 12px; color: var(--ink-2); margin: 0 0 16px; padding: 0; list-style: none; }
+  .txlist li { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; border-top: 1px dashed var(--border); }
+  .txlist a { color: var(--ink); text-decoration: none; font-family: var(--mono); }
+  .foot { text-align: center; margin-top: 20px; font-size: 12px; color: var(--ink-3); }
+  .foot a { color: var(--ink-2); }
+  body.is-final .pay-ui { display: none; }
+  body.is-final .state.show { display: block; }
+  .skeleton { color: transparent !important; background: var(--surface); border-radius: 6px; }
+  @media (max-width: 420px) { .amount { font-size: 32px; } .card { padding: 18px; } }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <div class="brand" id="brand"><strong id="brandName">&nbsp;</strong><span>· secure crypto checkout</span></div>
+
+  <section class="card" aria-live="polite">
+    <div class="pay-ui">
+      <div class="head">
+        <div>
+          <div class="muted" style="font-size:12px;text-transform:uppercase;letter-spacing:.1em">Amount due</div>
+          <div class="amount"><span id="amount" class="skeleton">00.00</span><small id="asset"></small></div>
+          <div class="desc" id="desc"></div>
+        </div>
+        <div class="timer" id="timerWrap"><span>Expires in</span><b id="timer">--:--</b></div>
+      </div>
+
+      <div class="qr"><img id="qr" alt="QR code of the deposit address" /><span class="badge" id="networkBadge">TRON · TRC-20</span></div>
+
+      <div class="field">
+        <label for="addr">Send to this address</label>
+        <div class="copy"><code id="addr">…</code><button type="button" data-copy="addr">Copy</button></div>
+      </div>
+      <div class="field">
+        <label for="amt">Exact amount</label>
+        <div class="copy"><code id="amt">…</code><button type="button" data-copy="amt">Copy</button></div>
+      </div>
+
+      <div class="note" id="note"></div>
+
+      <ol class="steps" id="steps">
+        <li data-step="await"><span class="dot">1</span>Waiting for your transfer<span class="sub" id="subAwait"></span></li>
+        <li data-step="detect"><span class="dot">2</span>Transaction detected<span class="sub" id="subDetect"></span></li>
+        <li data-step="confirm"><span class="dot">3</span>Confirming on TRON<span class="sub" id="subConfirm"></span></li>
+        <li data-step="paid"><span class="dot">4</span>Payment complete</li>
+      </ol>
+      <div class="progress" aria-hidden="true"><div id="bar"></div></div>
+    </div>
+
+    <div class="state paid" id="statePaid">
+      <div class="icon">✓</div>
+      <h2>Payment received</h2>
+      <p id="paidSummary"></p>
+      <ul class="txlist" id="paidTx"></ul>
+      <a class="btn btn-primary" id="successLink" href="#" hidden>Return to merchant</a>
+      <p id="redirectHint" class="muted" style="font-size:12px;margin-top:10px" hidden></p>
+    </div>
+    <div class="state expired" id="stateExpired">
+      <div class="icon">⏱</div>
+      <h2>This payment link expired</h2>
+      <p>No transfer was detected in time. If you already sent funds they will still be credited automatically — otherwise go back and start a new order.</p>
+      <a class="btn" id="cancelLink" href="#" hidden>Back to merchant</a>
+    </div>
+    <div class="state underpaid" id="stateUnderpaid">
+      <div class="icon">!</div>
+      <h2>Partial payment received</h2>
+      <p id="underpaidSummary"></p>
+      <ul class="txlist" id="underpaidTx"></ul>
+      <a class="btn" id="supportLink" href="#" hidden>Contact support</a>
+    </div>
+  </section>
+
+  <p class="foot">Payment <span class="mono" id="pid">__INTENT_ID__</span> · Powered by <a href="https://github.com/AQaddora/aqaddoura.com/tree/main/gateway" rel="noopener" target="_blank">tron-pay-gateway</a></p>
+</main>
+
+<script>
+(() => {
+  const BASE = '__BASE__'
+  const ID = '__INTENT_ID__'
+  const $ = (id) => document.getElementById(id)
+  const POLL_MS = 4000
+  let intent = null
+  let redirectTimer = null
+
+  $('qr').src = `${BASE}/pay/${ID}/qr.svg`
+
+  // copy buttons
+  document.querySelectorAll('[data-copy]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const text = $(btn.dataset.copy).textContent.trim()
+      try { await navigator.clipboard.writeText(text) } catch { /* older browsers */ }
+      btn.textContent = 'Copied'; btn.classList.add('done')
+      setTimeout(() => { btn.textContent = 'Copy'; btn.classList.remove('done') }, 1600)
+    })
+  })
+
+  function fmtCountdown(ms) {
+    if (ms <= 0) return '00:00'
+    const s = Math.floor(ms / 1000)
+    const m = Math.floor(s / 60)
+    const h = Math.floor(m / 60)
+    const pad = (n) => String(n).padStart(2, '0')
+    return h > 0 ? `${h}:${pad(m % 60)}:${pad(s % 60)}` : `${pad(m)}:${pad(s % 60)}`
+  }
+
+  function tickTimer() {
+    if (!intent) return
+    const left = new Date(intent.expiresAt).getTime() - Date.now()
+    $('timer').textContent = fmtCountdown(left)
+    if (left < 5 * 60000) $('timer').style.color = 'var(--warning)'
+  }
+  setInterval(tickTimer, 1000)
+
+  function setSteps(stage, conf, req) {
+    const order = ['await', 'detect', 'confirm', 'paid']
+    const idx = order.indexOf(stage)
+    document.querySelectorAll('#steps li').forEach((li) => {
+      const i = order.indexOf(li.dataset.step)
+      li.classList.toggle('done', i < idx)
+      li.classList.toggle('active', i === idx)
+    })
+    $('subConfirm').textContent = stage === 'confirm' || stage === 'paid' ? `${Math.min(conf, req)} / ${req}` : ''
+    const pct = stage === 'await' ? 4 : stage === 'detect' ? 18 : stage === 'confirm' ? 18 + 78 * Math.min(conf / req, 1) : 100
+    $('bar').style.width = `${pct}%`
+  }
+
+  function txItems(list, payments) {
+    list.innerHTML = ''
+    for (const p of payments) {
+      const li = document.createElement('li')
+      const a = document.createElement('a')
+      a.href = p.explorerUrl || '#'; a.target = '_blank'; a.rel = 'noopener'
+      a.textContent = `${p.txId.slice(0, 10)}…${p.txId.slice(-6)}`
+      const span = document.createElement('span')
+      span.textContent = `${p.amount} ${intent.asset} · ${p.confirmations} conf`
+      li.append(a, span)
+      list.appendChild(li)
+    }
+  }
+
+  function render(data) {
+    intent = data
+    const first = !document.body.dataset.ready
+    document.body.dataset.ready = '1'
+    const brand = data.branding || {}
+    $('brandName').textContent = brand.name || 'Checkout'
+    if (brand.logoUrl && first) {
+      const img = document.createElement('img'); img.src = brand.logoUrl; img.alt = ''
+      $('brand').prepend(img)
+    }
+    if (brand.supportUrl) { $('supportLink').href = brand.supportUrl; $('supportLink').hidden = false }
+    $('amount').textContent = data.amount
+    $('amount').classList.remove('skeleton')
+    $('asset').textContent = data.asset
+    $('amt').textContent = data.amount
+    $('addr').textContent = data.address
+    $('desc').textContent = data.description || (data.reference ? `Order ${data.reference}` : '')
+    $('networkBadge').textContent = data.asset === 'USDT' ? `TRON · TRC-20${data.network !== 'mainnet' ? ' · ' + data.network : ''}` : `TRON · TRX${data.network !== 'mainnet' ? ' · ' + data.network : ''}`
+    $('note').innerHTML = data.exactAmountRequired
+      ? `Send <strong>exactly ${data.amount} ${data.asset}</strong> on the <strong>TRON (TRC-20)</strong> network. The amount identifies your order — a different amount cannot be matched automatically.`
+      : `Send <strong>${data.amount} ${data.asset}</strong> on the <strong>TRON (TRC-20)</strong> network to the address above. Partial transfers are added together.`
+    if (data.successUrl) { $('successLink').href = data.successUrl; $('successLink').hidden = false }
+    if (data.cancelUrl) { $('cancelLink').href = data.cancelUrl; $('cancelLink').hidden = false }
+
+    const payments = data.payments || []
+    const req = data.requiredConfirmations
+    const conf = data.confirmations
+    const final = ['paid', 'expired', 'underpaid'].includes(data.status)
+    document.body.classList.toggle('is-final', final)
+    document.querySelectorAll('.state').forEach((el) => el.classList.remove('show'))
+
+    if (data.status === 'paid') {
+      $('statePaid').classList.add('show')
+      $('paidSummary').textContent = `${data.receivedAmount} ${data.asset} confirmed on TRON. You can close this page.`
+      txItems($('paidTx'), payments)
+      if (data.successUrl && !redirectTimer) {
+        let n = 8
+        $('redirectHint').hidden = false
+        const h = () => { $('redirectHint').textContent = `Returning to the merchant in ${n}s…`; if (n-- <= 0) { clearInterval(redirectTimer); location.assign(data.successUrl) } }
+        h(); redirectTimer = setInterval(h, 1000)
+      }
+    } else if (data.status === 'expired') {
+      $('stateExpired').classList.add('show')
+    } else if (data.status === 'underpaid') {
+      $('stateUnderpaid').classList.add('show')
+      $('underpaidSummary').textContent = `We received ${data.receivedAmount} of ${data.amount} ${data.asset}. Please contact the merchant to settle the difference or arrange a refund.`
+      txItems($('underpaidTx'), payments)
+    } else if (data.status === 'confirming') {
+      setSteps(payments.some((p) => p.blockNumber) ? 'confirm' : 'detect', conf, req)
+      $('subDetect').textContent = payments.length ? `${payments.length} tx` : ''
+      $('timerWrap').style.visibility = 'hidden'
+    } else {
+      setSteps('await', 0, req)
+    }
+    tickTimer()
+  }
+
+  async function poll() {
+    try {
+      const res = await fetch(`${BASE}/api/v1/public/payments/${ID}`, { cache: 'no-store' })
+      if (res.ok) render(await res.json())
+    } catch { /* retry on next tick */ }
+    if (!intent || !['paid', 'expired', 'underpaid'].includes(intent.status)) setTimeout(poll, POLL_MS)
+  }
+  poll()
+})()
+</script>
+</body>
+</html>

@@ -358,11 +358,29 @@ export function openStore(file) {
         paid24h.count += r.n
         paid24h[r.asset] = BigInt(r.v ?? 0)
       }
+      // Paid orders per UTC day for the last 14 days (for the dashboard chart).
+      const days = 14
+      const start = now - (days - 1) * 86_400_000
+      const daily = []
+      for (let i = 0; i < days; i++) {
+        const d = new Date(start + i * 86_400_000)
+        daily.push({ date: d.toISOString().slice(0, 10), count: 0, USDT: 0n, TRX: 0n })
+      }
+      const byDay = new Map(daily.map((d) => [d.date, d]))
+      for (const r of db
+        .prepare("SELECT date(paid_at / 1000, 'unixepoch') AS day, asset, COUNT(*) AS n, SUM(received_units) AS v FROM intents WHERE status = 'paid' AND paid_at >= ? GROUP BY day, asset")
+        .all(start - 86_400_000)) {
+        const d = byDay.get(r.day)
+        if (!d) continue
+        d.count += r.n
+        d[r.asset] = BigInt(r.v ?? 0)
+      }
       return {
         total: Object.values(byStatus).reduce((a, b) => a + b, 0),
         byStatus,
         paidVolume,
         paid24h,
+        daily,
       }
     },
   }

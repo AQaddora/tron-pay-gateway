@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="robots" content="noindex" />
+<title>__BRAND__ · Payments dashboard</title>
+<link rel="stylesheet" href="__BASE__/assets/gateway.css" />
+<style>
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 28px 20px 64px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 24px; }
+  header h1 { font-size: 20px; margin: 0; font-weight: 700; letter-spacing: -0.01em; }
+  header h1 span { color: var(--ink-3); font-weight: 500; }
+  .pill { font-size: 12px; color: var(--ink-2); border: 1px solid var(--border); border-radius: 999px; padding: 4px 10px; }
+  .pill b { color: var(--ink); }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 20px; }
+  .tile { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px; }
+  .tile .label { font-size: 12px; color: var(--ink-2); }
+  .tile .value { font-size: 26px; font-weight: 600; margin-top: 6px; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+  .tile .value small { font-size: 13px; color: var(--ink-2); font-weight: 500; margin-left: 4px; }
+  .grid { display: grid; grid-template-columns: 1fr; gap: 16px; }
+  .panel { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 18px; }
+  .panel h2 { font-size: 14px; margin: 0 0 4px; font-weight: 600; }
+  .panel .sub { font-size: 12px; color: var(--ink-2); margin: 0 0 14px; }
+  .chart { position: relative; height: 150px; }
+  .chart svg { width: 100%; height: 100%; display: block; overflow: visible; }
+  .chart .bar { fill: var(--accent); rx: 2px; }
+  .chart .bar.zero { fill: var(--surface); }
+  .chart .hit { fill: transparent; }
+  .chart .hit:hover + .bar, .chart .bar.hover { filter: brightness(1.25); }
+  .chart .grid { stroke: #303030; stroke-width: 1; }
+  .chart .base { stroke: #474747; stroke-width: 1; }
+  .chart text { font-family: var(--sans); font-size: 11px; fill: var(--ink-2); }
+  .tooltip { position: absolute; pointer-events: none; background: #0b0b0f; border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; font-size: 12px; color: var(--ink); white-space: nowrap; transform: translate(-50%, calc(-100% - 10px)); display: none; }
+  .tooltip b { font-variant-numeric: tabular-nums; }
+  .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+  .toolbar select, .toolbar input { background: var(--surface); color: var(--ink); border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; font: inherit; font-size: 13px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 10px 8px; border-top: 1px solid var(--border); vertical-align: middle; }
+  th { color: var(--ink-2); font-weight: 500; font-size: 12px; border-top: 0; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tr.row { cursor: pointer; }
+  tr.row:hover td { background: rgba(255,255,255,0.025); }
+  .empty { color: var(--ink-3); text-align: center; padding: 28px 0; }
+  .drawer { position: fixed; inset: 0 0 0 auto; width: min(520px, 100vw); background: var(--surface); border-left: 1px solid var(--border); transform: translateX(100%); transition: transform 0.25s ease; z-index: 20; overflow-y: auto; padding: 22px; box-shadow: -30px 0 80px rgba(0,0,0,0.5); }
+  .drawer.open { transform: none; }
+  .drawer h3 { margin: 0 0 4px; font-size: 16px; }
+  .drawer dl { display: grid; grid-template-columns: 130px 1fr; gap: 8px 12px; font-size: 13px; margin: 16px 0; }
+  .drawer dt { color: var(--ink-2); }
+  .drawer dd { margin: 0; word-break: break-all; }
+  .drawer .close { position: absolute; top: 14px; right: 14px; }
+  .scrim { position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 10; display: none; }
+  .scrim.open { display: block; }
+  .login { max-width: 400px; margin: 12vh auto; }
+  .login input { width: 100%; }
+  .login p { font-size: 13px; color: var(--ink-2); }
+  .err { color: var(--critical); font-size: 13px; }
+  .hidden { display: none !important; }
+  @media (prefers-reduced-motion: reduce) { .drawer { transition: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <section class="login panel" id="login">
+    <h2>__BRAND__ · Payments dashboard</h2>
+    <p>Enter the merchant API key to view payments. It is kept in this tab only (session storage) and sent as a bearer token to this gateway.</p>
+    <div class="toolbar" style="margin-top:14px"><input id="keyInput" type="password" placeholder="API key" autocomplete="off" style="flex:1" /><button class="btn btn-primary" id="keyBtn">Open</button></div>
+    <p class="err hidden" id="loginErr">That key was rejected.</p>
+  </section>
+
+  <div id="app" class="hidden">
+    <header>
+      <h1>__BRAND__ <span>· payments</span></h1>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <span class="pill" id="netPill">network <b>…</b></span>
+        <span class="pill" id="watchPill">watcher <b>…</b></span>
+        <button class="btn btn-ghost" id="refreshBtn" title="Refresh">↻ Refresh</button>
+        <button class="btn btn-ghost" id="logoutBtn">Sign out</button>
+      </div>
+    </header>
+
+    <section class="tiles" aria-label="Summary">
+      <div class="tile"><div class="label">Paid, last 24 hours</div><div class="value" id="t24"><span>0</span></div></div>
+      <div class="tile"><div class="label">Paid volume, all time</div><div class="value" id="tVol"><span>0</span><small>USDT</small></div></div>
+      <div class="tile"><div class="label">Open orders</div><div class="value" id="tOpen">0</div></div>
+      <div class="tile"><div class="label">Paid orders</div><div class="value" id="tPaid">0</div></div>
+      <div class="tile"><div class="label">Expired / underpaid</div><div class="value" id="tBad">0</div></div>
+    </section>
+
+    <div class="grid">
+      <section class="panel">
+        <h2>Paid orders per day</h2>
+        <p class="sub">Last 14 days, UTC · hover a bar for the day's volume</p>
+        <div class="chart" id="chart"><div class="tooltip" id="tip"></div></div>
+      </section>
+
+      <section class="panel">
+        <div class="toolbar">
+          <h2 style="margin:0;flex:1">Payments</h2>
+          <select id="statusFilter" aria-label="Filter by status">
+            <option value="">All statuses</option>
+            <option value="pending">Pending</option>
+            <option value="confirming">Confirming</option>
+            <option value="paid">Paid</option>
+            <option value="underpaid">Underpaid</option>
+            <option value="expired">Expired</option>
+          </select>
+          <button class="btn btn-primary" id="newBtn">+ New payment</button>
+        </div>
+        <div style="overflow-x:auto">
+        <table>
+          <thead><tr><th>Created</th><th>Payment</th><th>Reference</th><th class="num">Amount</th><th>Status</th><th class="num">Conf.</th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+        </div>
+        <div class="empty hidden" id="empty">No payments yet.</div>
+        <div class="toolbar" style="justify-content:flex-end;margin-top:10px"><span class="muted" id="pageInfo" style="font-size:12px"></span><button class="btn btn-ghost" id="prevBtn">‹</button><button class="btn btn-ghost" id="nextBtn">›</button></div>
+      </section>
+
+      <section class="panel">
+        <h2>Webhook deliveries</h2>
+        <p class="sub">Most recent 50 · failed deliveries can be re-sent</p>
+        <div style="overflow-x:auto">
+        <table>
+          <thead><tr><th>Created</th><th>Event</th><th>Payment</th><th>URL</th><th>Status</th><th class="num">Attempts</th><th></th></tr></thead>
+          <tbody id="whRows"></tbody>
+        </table>
+        </div>
+        <div class="empty hidden" id="whEmpty">No webhooks sent yet.</div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<div class="scrim" id="scrim"></div>
+<aside class="drawer" id="drawer" aria-label="Payment detail"><button class="btn btn-ghost close" id="drawerClose" aria-label="Close">✕</button><div id="drawerBody"></div></aside>
+
+<aside class="drawer" id="newDrawer" aria-label="New payment"><button class="btn btn-ghost close" id="newClose" aria-label="Close">✕</button>
+  <h3>New payment</h3>
+  <p class="muted" style="font-size:13px">Creates a payment intent and opens its checkout link.</p>
+  <div style="display:grid;gap:10px;margin-top:12px">
+    <input id="nAmount" placeholder="Amount (e.g. 25)" inputmode="decimal" />
+    <select id="nAsset"><option>USDT</option><option>TRX</option></select>
+    <input id="nRef" placeholder="Reference (optional)" />
+    <input id="nDesc" placeholder="Description (optional)" />
+    <input id="nWebhook" placeholder="Webhook URL (optional)" />
+    <input id="nSuccess" placeholder="Success URL (optional)" />
+    <button class="btn btn-primary" id="nCreate">Create &amp; open checkout</button>
+    <p class="err hidden" id="nErr"></p>
+  </div>
+</aside>
+
+<script>
+(() => {
+  const BASE = '__BASE__'
+  const $ = (id) => document.getElementById(id)
+  const KEY = 'tron-gateway-api-key'
+  let key = sessionStorage.getItem(KEY) || ''
+  let offset = 0
+  const LIMIT = 25
+  let stats = null
+
+  const api = async (path, init = {}) => {
+    const res = await fetch(BASE + '/api/v1' + path, { ...init, headers: { authorization: 'Bearer ' + key, 'content-type': 'application/json', ...(init.headers || {}) } })
+    if (res.status === 401) throw Object.assign(new Error('unauthorized'), { status: 401 })
+    const json = await res.json()
+    if (!res.ok) throw Object.assign(new Error(json.error?.message || res.statusText), { status: res.status, json })
+    return json
+  }
+
+  const fmtDate = (iso) => iso ? new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'
+  const compact = (n) => { n = Number(n); return n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e4 ? (n / 1e3).toFixed(1) + 'K' : n.toLocaleString(undefined, { maximumFractionDigits: 2 }) }
+  const chip = (s) => `<span class="chip" data-status="${s}">${s}</span>`
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
+
+  // ── auth ──
+  $('keyBtn').onclick = async () => {
+    key = $('keyInput').value.trim()
+    try { await api('/stats'); sessionStorage.setItem(KEY, key); $('loginErr').classList.add('hidden'); boot() }
+    catch { $('loginErr').classList.remove('hidden') }
+  }
+  $('keyInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('keyBtn').click() })
+  $('logoutBtn').onclick = () => { sessionStorage.removeItem(KEY); key = ''; location.reload() }
+  $('refreshBtn').onclick = () => refresh()
+
+  // ── chart: one series, one hue, thin rounded bars, hover tooltip ──
+  function drawChart(daily) {
+    const W = 800, H = 150, padL = 28, padR = 8, padT = 10, padB = 22
+    const max = Math.max(1, ...daily.map((d) => d.count))
+    const innerW = W - padL - padR, innerH = H - padT - padB
+    const step = innerW / daily.length
+    const bw = Math.max(6, Math.min(28, step - 6))
+    const ticks = max <= 4 ? [...Array(max + 1).keys()] : [0, Math.round(max / 2), max]
+    let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Paid orders per day, last 14 days">`
+    for (const t of ticks) {
+      const y = padT + innerH - (t / max) * innerH
+      svg += `<line class="${t === 0 ? 'base' : 'grid'}" x1="${padL}" x2="${W - padR}" y1="${y}" y2="${y}" />`
+      svg += `<text x="${padL - 6}" y="${y + 4}" text-anchor="end">${t}</text>`
+    }
+    daily.forEach((d, i) => {
+      const x = padL + i * step + (step - bw) / 2
+      const h = (d.count / max) * innerH
+      const y = padT + innerH - h
+      svg += `<rect class="hit" data-i="${i}" x="${padL + i * step}" y="${padT}" width="${step}" height="${innerH}" />`
+      svg += d.count > 0
+        ? `<rect class="bar" data-i="${i}" x="${x}" y="${y}" width="${bw}" height="${h}" rx="3" />`
+        : `<rect class="bar zero" data-i="${i}" x="${x}" y="${padT + innerH - 2}" width="${bw}" height="2" />`
+      if (i % 2 === 0 || daily.length <= 7) svg += `<text x="${x + bw / 2}" y="${H - 6}" text-anchor="middle">${d.date.slice(5)}</text>`
+    })
+    svg += '</svg>'
+    const chart = $('chart')
+    chart.querySelector('svg')?.remove()
+    chart.insertAdjacentHTML('afterbegin', svg)
+    const tip = $('tip')
+    chart.querySelectorAll('.hit').forEach((hit) => {
+      hit.addEventListener('mousemove', (e) => {
+        const d = daily[Number(hit.dataset.i)]
+        const r = chart.getBoundingClientRect()
+        tip.innerHTML = `${d.date} · <b>${d.count}</b> paid · <b>${d.USDT}</b> USDT · <b>${d.TRX}</b> TRX`
+        tip.style.left = (e.clientX - r.left) + 'px'; tip.style.top = (e.clientY - r.top) + 'px'; tip.style.display = 'block'
+        chart.querySelectorAll('.bar').forEach((b) => b.classList.toggle('hover', b.dataset.i === hit.dataset.i))
+      })
+      hit.addEventListener('mouseleave', () => { tip.style.display = 'none'; chart.querySelectorAll('.bar').forEach((b) => b.classList.remove('hover')) })
+    })
+  }
+
+  async function loadStats() {
+    stats = await api('/stats')
+    $('netPill').innerHTML = `network <b>${esc(stats.network)}</b> · ${esc(stats.strategy)}`
+    const w = stats.watcher || {}
+    $('watchPill').innerHTML = `watcher <b>${w.lastError ? 'error' : (w.lastTickAt ? 'ok' : 'idle')}</b> · ${w.ticks || 0} ticks`
+    $('watchPill').title = w.lastError || (w.lastTickAt ? 'last tick ' + new Date(w.lastTickAt).toLocaleTimeString() : '')
+    $('t24').innerHTML = `<span>${stats.paid24h.count}</span><small>${esc(stats.paid24h.USDT)} USDT · ${esc(stats.paid24h.TRX)} TRX</small>`
+    $('tVol').innerHTML = `<span>${compact(stats.paidVolume.USDT)}</span><small>USDT</small> <span style="margin-left:10px">${compact(stats.paidVolume.TRX)}</span><small>TRX</small>`
+    const bs = stats.byStatus || {}
+    $('tOpen').textContent = (bs.pending || 0) + (bs.confirming || 0)
+    $('tPaid').textContent = bs.paid || 0
+    $('tBad').textContent = (bs.expired || 0) + (bs.underpaid || 0)
+    drawChart(stats.daily || [])
+  }
+
+  async function loadList() {
+    const status = $('statusFilter').value
+    const q = new URLSearchParams({ limit: LIMIT, offset })
+    if (status) q.set('status', status)
+    const data = await api('/payments?' + q)
+    const rows = $('rows')
+    rows.innerHTML = ''
+    $('empty').classList.toggle('hidden', data.items.length > 0)
+    for (const p of data.items) {
+      const tr = document.createElement('tr')
+      tr.className = 'row'
+      tr.innerHTML = `<td>${fmtDate(p.createdAt)}</td><td class="mono">${esc(p.id)}</td><td>${esc(p.reference || p.description || '—')}</td><td class="num">${esc(p.expectedAmount)} ${esc(p.asset)}</td><td>${chip(p.status)}</td><td class="num">${p.confirmations}/${p.requiredConfirmations}</td>`
+      tr.onclick = () => openDetail(p.id)
+      rows.appendChild(tr)
+    }
+    $('pageInfo').textContent = data.total ? `${offset + 1}–${Math.min(offset + LIMIT, data.total)} of ${data.total}` : ''
+    $('prevBtn').disabled = offset === 0
+    $('nextBtn').disabled = offset + LIMIT >= data.total
+  }
+
+  async function loadWebhooks() {
+    const data = await api('/webhooks?limit=50')
+    const rows = $('whRows')
+    rows.innerHTML = ''
+    $('whEmpty').classList.toggle('hidden', data.items.length > 0)
+    for (const w of data.items) {
+      const tr = document.createElement('tr')
+      tr.innerHTML = `<td>${fmtDate(new Date(w.createdAt).toISOString())}</td><td class="mono">${esc(w.event)}</td><td class="mono">${esc(w.intentId)}</td><td class="muted" style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(w.url)}">${esc(w.url)}</td><td>${chip(w.status)}${w.lastStatus ? ` <span class="muted">HTTP ${w.lastStatus}</span>` : ''}</td><td class="num">${w.attempts}</td><td></td>`
+      if (w.status !== 'pending') {
+        const b = document.createElement('button'); b.className = 'btn btn-ghost'; b.textContent = 'Resend'; b.style.padding = '4px 10px'; b.style.fontSize = '12px'
+        b.onclick = async () => { b.disabled = true; await api(`/webhooks/${w.id}/redeliver`, { method: 'POST' }); loadWebhooks() }
+        tr.lastElementChild.appendChild(b)
+      }
+      rows.appendChild(tr)
+    }
+  }
+
+  async function openDetail(id) {
+    const p = await api('/payments/' + id)
+    const wh = await api(`/payments/${id}/webhooks`)
+    const row = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`
+    $('drawerBody').innerHTML = `
+      <h3 class="mono">${esc(p.id)}</h3>${chip(p.status)}${p.paidLate ? ' <span class="chip" data-status="underpaid">paid late</span>' : ''}
+      <dl>
+        ${row('Amount', `${esc(p.expectedAmount)} ${esc(p.asset)}${p.expectedAmount !== p.amount ? ` <span class="muted">(requested ${esc(p.amount)})</span>` : ''}`)}
+        ${row('Received', `${esc(p.receivedAmount)} ${esc(p.asset)}`)}
+        ${row('Confirmations', `${p.confirmations} / ${p.requiredConfirmations}`)}
+        ${row('Address', `<span class="mono">${esc(p.address)}</span>${p.addressIndex !== null ? ` <span class="muted">index ${p.addressIndex}</span>` : ''}`)}
+        ${row('Reference', esc(p.reference || '—'))}
+        ${row('Description', esc(p.description || '—'))}
+        ${row('Metadata', `<code class="mono" style="font-size:12px">${esc(JSON.stringify(p.metadata))}</code>`)}
+        ${row('Created', fmtDate(p.createdAt))}
+        ${row('Expires', fmtDate(p.expiresAt))}
+        ${row('Paid', fmtDate(p.paidAt))}
+        ${row('Webhook', esc(p.webhookUrl || '—'))}
+        ${row('Checkout', `<a href="${esc(p.checkoutUrl)}" target="_blank" rel="noopener">${esc(p.checkoutUrl)}</a>`)}
+      </dl>
+      <h3>On-chain payments</h3>
+      ${p.payments.length ? `<table>${p.payments.map((t) => `<tr><td class="mono"><a href="${esc(t.explorerUrl)}" target="_blank" rel="noopener">${esc(t.txId.slice(0, 12))}…</a></td><td class="num">${esc(t.amount)}</td><td class="num">${t.confirmations} conf</td></tr>`).join('')}</table>` : '<p class="muted" style="font-size:13px">None yet.</p>'}
+      <h3 style="margin-top:18px">Webhooks</h3>
+      ${wh.items.length ? `<table>${wh.items.map((w) => `<tr><td class="mono">${esc(w.event)}</td><td>${chip(w.status)}</td><td class="num">${w.attempts}×</td></tr>`).join('')}</table>` : '<p class="muted" style="font-size:13px">None.</p>'}`
+    $('drawer').classList.add('open'); $('scrim').classList.add('open')
+  }
+  const closeAll = () => { $('drawer').classList.remove('open'); $('newDrawer').classList.remove('open'); $('scrim').classList.remove('open') }
+  $('drawerClose').onclick = closeAll; $('scrim').onclick = closeAll; $('newClose').onclick = closeAll
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeAll() })
+
+  $('newBtn').onclick = () => { $('newDrawer').classList.add('open'); $('scrim').classList.add('open'); $('nAmount').focus() }
+  $('nCreate').onclick = async () => {
+    $('nErr').classList.add('hidden')
+    try {
+      const p = await api('/payments', { method: 'POST', body: JSON.stringify({ amount: $('nAmount').value, asset: $('nAsset').value, reference: $('nRef').value || undefined, description: $('nDesc').value || undefined, webhookUrl: $('nWebhook').value || undefined, successUrl: $('nSuccess').value || undefined }) })
+      window.open(p.checkoutUrl || `${BASE}/pay/${p.id}`, '_blank', 'noopener')
+      closeAll(); refresh()
+    } catch (err) { $('nErr').textContent = err.message; $('nErr').classList.remove('hidden') }
+  }
+
+  $('statusFilter').onchange = () => { offset = 0; loadList() }
+  $('prevBtn').onclick = () => { offset = Math.max(0, offset - LIMIT); loadList() }
+  $('nextBtn').onclick = () => { offset += LIMIT; loadList() }
+
+  async function refresh() {
+    try { await Promise.all([loadStats(), loadList(), loadWebhooks()]) }
+    catch (err) { if (err.status === 401) { sessionStorage.removeItem(KEY); location.reload() } }
+  }
+  function boot() { $('login').classList.add('hidden'); $('app').classList.remove('hidden'); refresh(); setInterval(refresh, 15000) }
+  if (key) boot()
+})()
+</script>
+</body>
+</html>

@@ -124,6 +124,12 @@ test('stats aggregates counts and paid volume per asset', () => {
   assert.equal(s.paidVolume.TRX, 3_000_000n)
   assert.equal(s.paid24h.count, 1)
   assert.equal(s.paid24h.USDT, 10_000_000n)
+  assert.equal(s.daily.length, 14)
+  assert.equal(s.daily[13].date, new Date(NOW).toISOString().slice(0, 10))
+  assert.equal(s.daily[13].count, 1)
+  assert.equal(s.daily[13].USDT, 10_000_000n)
+  assert.equal(s.daily[11].count, 1)
+  assert.equal(s.daily[11].TRX, 3_000_000n)
 })
 
 test('openStore on disk creates the file and reopens with data intact', async () => {
