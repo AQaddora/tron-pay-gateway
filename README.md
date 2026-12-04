@@ -81,7 +81,7 @@ Send the customer to `checkoutUrl`. Get free Nile test USDT from the [Nile fauce
 | | `hd` (recommended) | `static` |
 | --- | --- | --- |
 | What the customer sees | A fresh address per order | Your one address + an exact amount like `25.0042` |
-| How orders are matched | By address | By exact amount (TRC-20 has no memo field) |
+| How orders are matched | By address | By exact amount (TRC-20 has no memo field); a TRX memo equal to the order id also matches |
 | Partial / over payment | Summed, over-payment is fine | Must pay the exact amount |
 | Setup | Export the account **xpub** for `m/44'/195'/0'` from your wallet (`node bin/keys.js xpub`) | Paste your address |
 | Watch out for | Wallet gap limits: fund from a wallet that scans ≥ 20 unused addresses, or sweep periodically | Many unrelated inbound transfers on the same address slow polling |

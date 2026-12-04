@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import QRCode from 'qrcode'
 import { ValidationError } from './intents.js'
-import { intentToJSON, intentToPublicJSON } from './serialize.js'
+import { intentToJSON, intentToPublicJSON, eventToJSON } from './serialize.js'
 import { fromUnits } from './tron/amount.js'
 import { INTENT_ID_RE, WEBHOOK_ID_RE } from './ids.js'
 
@@ -143,7 +143,11 @@ export function createRouter({ store, client, intents, webhooks, watcher, apiKey
   })
 
   api.get('/payments/:id', loadIntent, (req, res) => {
-    res.json(withCheckout(intentToJSON(req.intent, { client, payments: store.paymentsForIntent(req.intent.id) })))
+    res.json(withCheckout(intentToJSON(req.intent, { client, payments: store.paymentsForIntent(req.intent.id), events: store.eventsForIntent(req.intent.id) })))
+  })
+
+  api.get('/payments/:id/events', loadIntent, (req, res) => {
+    res.json({ items: store.eventsForIntent(req.intent.id).map(eventToJSON) })
   })
 
   api.get('/payments/:id/webhooks', loadIntent, (req, res) => {

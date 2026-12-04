@@ -297,7 +297,9 @@
         ${row('Checkout', `<a href="${esc(p.checkoutUrl)}" target="_blank" rel="noopener">${esc(p.checkoutUrl)}</a>`)}
       </dl>
       <h3>On-chain payments</h3>
-      ${p.payments.length ? `<table>${p.payments.map((t) => `<tr><td class="mono"><a href="${esc(t.explorerUrl)}" target="_blank" rel="noopener">${esc(t.txId.slice(0, 12))}…</a></td><td class="num">${esc(t.amount)}</td><td class="num">${t.confirmations} conf</td></tr>`).join('')}</table>` : '<p class="muted" style="font-size:13px">None yet.</p>'}
+      ${p.payments.length ? `<table>${p.payments.map((t) => `<tr><td class="mono"><a href="${esc(t.explorerUrl)}" target="_blank" rel="noopener">${esc(t.txId.slice(0, 12))}…</a></td><td class="num">${esc(t.amount)}</td><td class="num">${t.dropped ? '<span class="chip" data-status="expired">dropped</span>' : `${t.confirmations} conf`}</td></tr>`).join('')}</table>` : '<p class="muted" style="font-size:13px">None yet.</p>'}
+      <h3 style="margin-top:18px">Events</h3>
+      ${p.events.length ? `<table>${p.events.map((e) => `<tr><td class="mono">${esc(e.type)}</td><td class="muted">${fmtDate(e.at)}</td><td class="mono" style="font-size:12px">${esc(Object.entries(e.data).filter(([k]) => k !== 'txIds').map(([k, v]) => `${k}=${typeof v === 'string' && v.length > 16 ? v.slice(0, 12) + '…' : v}`).join(' '))}</td></tr>`).join('')}</table>` : '<p class="muted" style="font-size:13px">None yet.</p>'}
       <h3 style="margin-top:18px">Webhooks</h3>
       ${wh.items.length ? `<table>${wh.items.map((w) => `<tr><td class="mono">${esc(w.event)}</td><td>${chip(w.status)}</td><td class="num">${w.attempts}×</td></tr>`).join('')}</table>` : '<p class="muted" style="font-size:13px">None.</p>'}`
     $('drawer').classList.add('open'); $('scrim').classList.add('open')

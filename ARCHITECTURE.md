@@ -34,7 +34,9 @@ Shapes and endpoints: `docs/API.md`. Lifecycle diagram and strategy table: READM
 
 - **Intent first, address second.** Every input is validated before an HD index or an amount tag is consumed, so a rejected request never burns an address. The `{id}` token lets a merchant embed the intent id in `reference`/`successUrl`/`cancelUrl` without storing anything first.
 - **No memo on TRC-20**, so "memo per order" is impossible on TRON. Two strategies, fixed per instance: `hd` (fresh address `m/44'/195'/0'/0/i` from the merchant's account xpub; partial and over-payments sum naturally) and `static` (one address, a **random** tag in the last four decimals; exact amount only). Tags are random, not sequential, so concurrent customers cannot guess each other's amounts. An address/amount stays reserved while the order is open **and** through the grace window.
-- **Confirmations** = head block − tx block + 1; default **19** (TRON "solid", ⅔ of 27 super-representatives). Both the confirmed and unconfirmed feeds are read so "detected" shows within seconds. The TRC-20 feed lacks block numbers; the block is resolved once via `gettransactioninfobyid` and cached on the payment row.
+- **Confirmations** = head block − tx block + 1; default **19** (TRON "solid", ⅔ of 27 super-representatives). Both the confirmed and unconfirmed feeds are read so "detected" shows within seconds. The TRC-20 feed lacks block numbers; the block is read via `gettransactioninfobyid` on every tick until the payment is final (a fork can still move it), then cached on the payment row.
+- **Reorgs and failed transfers.** Nothing before solidity is trusted. A counted transfer that is not yet final and disappears from both feeds is re-read from the node: unknown or failed → `dropped` (kept for the audit trail, never summed; revived automatically if it reappears). A transfer whose receipt says it failed is dropped even while a feed still lists it. When every counted transfer of a `confirming` order is dropped the order **reverts** to `pending` (or to `expired` if past expiry, without a second `payment.expired` webhook). `paid` is never undone: by the time 19 confirmations exist the block is solid and TRON does not reorg solid blocks.
+- **Memo.** TRX transfers carry a memo (`raw_data.data`); a memo equal to an intent id credits that intent ahead of the amount match, so a TRX customer on a `static` address can pay in parts. TRC-20 has no memo, hence D3.
 - **Expiry** (default 30 min, per-intent ≤ 7 d) only flips `pending`. A `confirming` order is never expired from under a customer whose transfer is on chain.
 - **Grace**: an expired order stays watched and reserved for 24 h. A late payer is credited — `paid` with `paidLate: true`, where *late* means a contributing transfer landed after `expiresAt` — instead of losing funds to an address nobody watches. When a live and an expired order could both match, the live one wins; if no live order matches, the expired one still does.
 - **Under-payment** is terminal and deliberately slow: `underpaid` only after expiry, with every matched transfer confirmed and the confirmed sum below the expected amount. While time remains a partial payment stays `confirming` so the customer can top up (hd); the public view exposes `receivedAmount` for that. The merchant decides what to do; the gateway reports, it does not judge.
@@ -48,9 +50,9 @@ Schema: `src/store.js`. One SQLite file, WAL, foreign keys on, created idempoten
 
 - **Money is integer base units** (`INTEGER` → `BigInt`, 6 decimals for both USDT-TRC20 and TRX/sun). No floats on the money path; decimal strings only at the API edge.
 - `intents` is the **only system of record** for payment state. It carries three amounts: `amount_units` (asked), `expected_units` (asked + tag), `received_units` (confirmed sum). Hosts mirror at most a `paid_at` convenience column.
-- `payments` is one row per on-chain transfer (`tx_id` primary key, upserted as confirmations grow); `webhook_deliveries` holds the frozen payload and retry state; `meta` holds the HD cursor `next_address_index`, bumped in a transaction.
+- `payments` is one row per on-chain transfer (`tx_id` primary key, upserted as confirmations grow; `dropped` flags a reorged/failed one). Once a transfer is credited to an order it stays with it. `intent_events` is the append-only audit trail (`payment.seen/revived/dropped/reverted` plus every status transition, with amounts as decimal strings); `webhook_deliveries` holds the frozen payload and retry state; `meta` holds the HD cursor `next_address_index`, bumped in a transaction.
 - Two wire shapes (`src/serialize.js`): the merchant view and the **public view** for the checkout page, which omits `metadata`, `webhookUrl` and `addressIndex`.
-- Migrations are additive `CREATE … IF NOT EXISTS` today; the first breaking change introduces `meta.schema_version` and a migration step in `openStore()` (*later*).
+- Migrations are additive: `CREATE … IF NOT EXISTS` plus an `ADDED_COLUMNS` list applied with `ALTER TABLE` when a column is missing (`openStore()`); the first breaking change introduces `meta.schema_version` (*later*).
 
 ## 5. Security model
 
@@ -134,6 +136,9 @@ gateway/
 | D12 | `TRON_NETWORK` preset, network echoed in responses | separate builds per network | §6 |
 | D13 | Plain HTML checkout | React/Vite bundle | §2 |
 | D14 | SDK = library + webhook verifier + HTTP; typed client *later* | clients in several languages up front | §2 |
+| D15 | Pre-solidity transfers are re-read and dropped on reorg/failure; `paid` is final | trust the unconfirmed feed; un-pay orders | §3 |
+| D16 | TRX memo = intent id matches ahead of amount | ignore memo | §3 |
+| D17 | Append-only `intent_events` audit trail, exposed on the merchant API | logs only | §4 |
 
 ## 9. Later (decided, not built)
 

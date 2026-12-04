@@ -78,7 +78,11 @@ test('create -> fetch -> list -> public view -> qr -> checkout page', async () =
 
   const get = await api(`/api/v1/payments/${pi.id}`)
   assert.equal(get.status, 200)
-  assert.equal((await get.json()).reference, 'order-7')
+  const full = await get.json()
+  assert.equal(full.reference, 'order-7')
+  assert.deepEqual(full.events, [], 'audit trail is exposed to the merchant')
+  assert.equal((await api(`/api/v1/payments/${pi.id}/events`)).status, 200)
+  assert.deepEqual(await (await api(`/api/v1/payments/${pi.id}/events`)).json(), { items: [] })
   assert.equal((await api('/api/v1/payments/pi_missing')).status, 404)
 
   const list = await (await api('/api/v1/payments?status=pending&limit=10')).json()

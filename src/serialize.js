@@ -5,7 +5,7 @@ import { fromUnits } from './tron/amount.js'
 const ms = (t) => (t === null || t === undefined ? null : new Date(t).toISOString())
 
 /** Full merchant-facing view (requires API key). */
-export function intentToJSON(intent, { client, payments = [] } = {}) {
+export function intentToJSON(intent, { client, payments = [], events } = {}) {
   return {
     id: intent.id,
     object: 'payment_intent',
@@ -32,7 +32,13 @@ export function intentToJSON(intent, { client, payments = [] } = {}) {
     expiresAt: ms(intent.expiresAt),
     paidAt: ms(intent.paidAt),
     payments: payments.map((p) => paymentToJSON(p, client)),
+    ...(events ? { events: events.map(eventToJSON) } : {}),
   }
+}
+
+/** One audit-trail entry: a matched / dropped transfer or a status transition. */
+export function eventToJSON(e) {
+  return { type: e.type, at: ms(e.at), data: e.data }
 }
 
 export function paymentToJSON(p, client) {
@@ -43,6 +49,7 @@ export function paymentToJSON(p, client) {
     blockNumber: p.blockNumber,
     confirmations: p.confirmations,
     confirmed: p.confirmed,
+    dropped: p.dropped,
     timestamp: ms(p.timestamp),
     explorerUrl: client ? client.txUrl(p.txId) : null,
   }

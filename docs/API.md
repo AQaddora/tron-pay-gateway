@@ -41,11 +41,28 @@ Codes: `validation_error` (400), `bad_request` (400), `unauthorized` (401), `not
 | `paidLate` | bool | paid after expiry within the 24 h grace |
 | `createdAt`, `updatedAt`, `expiresAt`, `paidAt` | ISO 8601 | |
 | `payments[]` | Payment | on-chain transfers matched to this intent |
+| `events[]` | Event | audit trail (only on `GET /api/v1/payments/:id`) |
 | `checkoutUrl` | url | hosted checkout |
 
 ### Payment
 
-`{ txId, from, amount, blockNumber, confirmations, confirmed, timestamp, explorerUrl }`
+`{ txId, from, amount, blockNumber, confirmations, confirmed, dropped, timestamp, explorerUrl }`
+
+`dropped: true` marks a transfer that was seen but then vanished from the chain (reorg before solidity) or whose receipt says it failed. Dropped transfers never count towards `receivedAmount`; if one comes back it is revived automatically.
+
+### Event
+
+`{ type, at, data }` — append-only, oldest first. Types: `payment.seen` (a transfer was matched: `txId from amount blockNumber confirmations`), `payment.dropped` (`txId amount reason`), `payment.revived`, `payment.confirming`, `payment.paid` (`received expected late txIds`), `payment.underpaid`, `payment.expired`, `payment.reverted` (every counted transfer was dropped; `to` is `pending` or `expired`).
+
+### Matching
+
+A transfer is credited to an order on the same address and asset that was open when it landed:
+
+1. **memo** — a TRX transfer whose memo (the `data` field) is an intent id goes to that intent, whatever the amount. TRC-20 transfers have no memo.
+2. **exact amount** (`static` strategy) — the tagged `expectedAmount` identifies the order.
+3. **address** (`hd` strategy) — the address is unique to the order, so any amount counts; partial payments add up and over-payments are accepted.
+
+Live orders win over expired ones in the grace window. Once a transfer is credited it stays with that order.
 
 ## Endpoints
 
@@ -71,7 +88,10 @@ Returns `201 PaymentIntent`. Validation runs before any address index or amount 
 ### `GET /api/v1/payments?status=&limit=50&offset=0` — list
 → `{ items: PaymentIntent[], total, limit, offset }` newest first.
 
-### `GET /api/v1/payments/:id` — fetch (includes `payments[]`)
+### `GET /api/v1/payments/:id` — fetch (includes `payments[]` and `events[]`)
+
+### `GET /api/v1/payments/:id/events` — audit trail for one intent
+→ `{ items: Event[] }`
 
 ### `GET /api/v1/payments/:id/webhooks` — deliveries for one intent
 → `{ items: WebhookDelivery[] }` with `{ id, intentId, event, url, payload, status, attempts, nextAttemptAt, lastStatus, lastError, createdAt, deliveredAt }`

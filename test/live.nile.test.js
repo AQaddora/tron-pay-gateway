@@ -47,4 +47,9 @@ test('nile: watcher replays the historical transfer and marks the intent paid', 
   const payments = store.paymentsForIntent(pi.id)
   assert.equal(payments.some((p) => p.txId === TX), true)
   assert.deepEqual(events, ['payment.paid'])
+  // the transition is on the intent's persisted audit trail
+  const trail = store.eventsForIntent(pi.id)
+  assert.deepEqual(trail.map((e) => e.type), ['payment.seen', 'payment.paid'])
+  assert.equal(trail[0].data.txId, TX)
+  assert.equal(trail[1].data.received, '1')
 })
