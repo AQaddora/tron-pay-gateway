@@ -54,14 +54,13 @@ export function createWatcher({ store, client, intents, webhooks, now = Date.now
   function matchIntent(transfer, candidates) {
     const eligible = candidates.filter((i) => i.status !== 'paid' && i.status !== 'underpaid' && transfer.timestamp >= i.createdAt - cfg.timestampSkewMs)
     if (eligible.length === 0) return null
-    // Live orders win over expired ones that happen to share the address/amount.
+    // Live orders win over expired ones that happen to share the address/amount,
+    // but an expired order still gets its late payment when no live one matches.
     const live = eligible.filter((i) => i.status !== 'expired')
-    const pool = live.length > 0 ? live : eligible
-    if (pool[0].strategy === 'static') {
-      return pool.find((i) => i.expectedUnits === transfer.valueUnits) ?? null
-    }
-    // hd: the address is unique to one order; if several ever share it, prefer the exact amount, then the oldest.
-    return pool.find((i) => i.expectedUnits === transfer.valueUnits) ?? pool[0]
+    const exact = (pool) => pool.find((i) => i.expectedUnits === transfer.valueUnits)
+    if (eligible[0].strategy === 'static') return exact(live) ?? exact(eligible) ?? null
+    // hd: the address is unique to one order; if several ever share it, prefer the exact amount, then the oldest live one.
+    return exact(live) ?? exact(eligible) ?? live[0] ?? eligible[0]
   }
 
   async function resolveBlock(transfer, known) {
@@ -84,7 +83,10 @@ export function createWatcher({ store, client, intents, webhooks, now = Date.now
       return
     }
     if (confirmedSum >= intent.expectedUnits) {
-      const updated = store.updateIntent(intent.id, { ...patch, status: 'paid', paidAt: t, paidLate: intent.status === 'expired' }, t)
+      // Late = the money arrived after expiry (an expired order may already have moved to
+      // `confirming` while the transfer was unconfirmed, so the status alone is not enough).
+      const paidLate = intent.status === 'expired' || payments.some((p) => p.timestamp > intent.expiresAt)
+      const updated = store.updateIntent(intent.id, { ...patch, status: 'paid', paidAt: t, paidLate }, t)
       webhooks.enqueue(updated, 'payment.paid', { payments })
       log('intent paid', { id: intent.id, asset: intent.asset, received: confirmedSum.toString(), late: updated.paidLate })
       return

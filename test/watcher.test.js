@@ -244,3 +244,32 @@ test('start/stop schedule ticks on an interval', async () => {
   watcher.stop()
   assert.equal(watcher.running, false)
 })
+
+test('paidLate: a late transfer first seen unconfirmed still ends paidLate; an on-time transfer that confirms after expiry does not', async () => {
+  const { store, client, intents, watcher, setNow } = setup()
+  const late = intents.create({ amount: '10' })
+  const onTime = intents.create({ amount: '20' })
+  // onTime pays at minute 29, still unconfirmed when the order expires at minute 30
+  client.trc20[STATIC] = [transfer({ txId: '66'.repeat(32), valueUnits: 20_000_000n, timestamp: NOW + 29 * 60_000, confirmed: false })]
+  setNow(NOW + 29 * 60_000)
+  await watcher.tick()
+  assert.equal(store.getIntent(onTime.id).status, 'confirming')
+  setNow(NOW + 31 * 60_000)
+  await watcher.tick()
+  assert.equal(store.getIntent(late.id).status, 'expired')
+  // late pays at minute 32; the watcher sees it in the unconfirmed feed first
+  client.trc20[STATIC].push(transfer({ txId: '77'.repeat(32), timestamp: NOW + 32 * 60_000, confirmed: false }))
+  setNow(NOW + 32 * 60_000)
+  await watcher.tick()
+  assert.equal(store.getIntent(late.id).status, 'confirming')
+  // both transfers solidify
+  client.trc20[STATIC] = client.trc20[STATIC].map((r) => ({ ...r, confirmed: true }))
+  client.txInfo['66'.repeat(32)] = { blockNumber: HEAD - 100 }
+  client.txInfo['77'.repeat(32)] = { blockNumber: HEAD - 100 }
+  setNow(NOW + 33 * 60_000)
+  await watcher.tick()
+  assert.equal(store.getIntent(late.id).status, 'paid')
+  assert.equal(store.getIntent(late.id).paidLate, true)
+  assert.equal(store.getIntent(onTime.id).status, 'paid')
+  assert.equal(store.getIntent(onTime.id).paidLate, false)
+})

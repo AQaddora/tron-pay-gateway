@@ -107,3 +107,20 @@ test('enqueue is a no-op without a webhook url', () => {
   assert.equal(d.enqueue({ ...intent, webhookUrl: null }, 'payment.paid'), null)
   assert.equal(store.listWebhooks({}).length, 0)
 })
+
+test('every backoff step is used: the last retry waits 24 h and the attempt after it is the final one', async () => {
+  const { store, d } = dispatcher([500, 500])
+  const id = d.enqueue(intent, 'payment.paid')
+  let now = NOW
+  d.now = () => now
+  store.updateWebhook(id, { attempts: BACKOFF_MS.length - 1, nextAttemptAt: now })
+  assert.deepEqual(await d.deliverDue(), { delivered: 0, retried: 1, failed: 0 })
+  let row = store.getWebhook(id)
+  assert.equal(BACKOFF_MS.at(-1), 24 * 3600e3)
+  assert.equal(row.nextAttemptAt, now + BACKOFF_MS.at(-1))
+  now = row.nextAttemptAt
+  assert.deepEqual(await d.deliverDue(), { delivered: 0, retried: 0, failed: 1 })
+  row = store.getWebhook(id)
+  assert.equal(row.status, 'failed')
+  assert.equal(row.attempts, BACKOFF_MS.length + 1)
+})

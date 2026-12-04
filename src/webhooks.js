@@ -12,7 +12,7 @@ export const SIGNATURE_HEADER = 'x-tron-gateway-signature'
 export const EVENT_HEADER = 'x-tron-gateway-event'
 export const DELIVERY_HEADER = 'x-tron-gateway-delivery'
 
-/** Retry schedule: 1m, 5m, 15m, 1h, 3h, 6h, 12h, 24h (8 attempts ≈ 2 days). */
+/** Retry gaps after a failed attempt: 1m, 5m, 15m, 1h, 3h, 6h, 12h, 24h (first attempt + 8 retries ≈ 2 days). */
 export const BACKOFF_MS = [60e3, 300e3, 900e3, 3600e3, 3 * 3600e3, 6 * 3600e3, 12 * 3600e3, 24 * 3600e3]
 
 export const EVENTS = ['payment.confirming', 'payment.paid', 'payment.underpaid', 'payment.expired']
@@ -49,12 +49,12 @@ export class WebhookDispatcher {
    * @param {string} opts.secret            shared secret used to sign payloads
    * @param {typeof fetch} [opts.fetch]
    * @param {() => number} [opts.now]
-   * @param {number} [opts.maxAttempts=8]
+   * @param {number} [opts.maxAttempts=9]  first attempt + one retry per BACKOFF_MS step
    * @param {number} [opts.timeoutMs=10000]
    * @param {import('./tron/client.js').TronClient} [opts.client] for explorer links in payloads
    * @param {(msg: string, meta?: object) => void} [opts.log]
    */
-  constructor({ store, secret, fetch: fetchImpl, now, maxAttempts = BACKOFF_MS.length, timeoutMs = 10_000, concurrency = 5, client, log }) {
+  constructor({ store, secret, fetch: fetchImpl, now, maxAttempts = BACKOFF_MS.length + 1, timeoutMs = 10_000, concurrency = 5, client, log }) {
     if (!secret) throw new Error('webhooks: a signing secret is required')
     this.store = store
     this.secret = secret
