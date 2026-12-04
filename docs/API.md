@@ -48,7 +48,7 @@ Codes: `validation_error` (400), `bad_request` (400), `unauthorized` (401), `not
 
 `{ txId, from, amount, blockNumber, confirmations, confirmed, dropped, timestamp, explorerUrl }`
 
-`dropped: true` marks a transfer that was seen but then vanished from the chain (reorg before solidity) or whose receipt says it failed. Dropped transfers never count towards `receivedAmount`; if one comes back it is revived automatically.
+`dropped: true` marks a transfer that was seen but then vanished from the chain (reorg before solidity: absent from the feeds and unknown to the node for three consecutive polls) or whose receipt says it failed. Dropped transfers never count towards `receivedAmount`; if one comes back it is revived automatically.
 
 ### Event
 

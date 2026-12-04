@@ -48,11 +48,12 @@ function setup({ strategy = 'static', requiredConfirmations = 19, over = {} } = 
   const client = new FakeClient()
   let now = NOW
   const clock = () => now
+  const { watcher: _w, ...intentOver } = over
   const config = strategy === 'static'
-    ? { strategy: 'static', address: STATIC, requiredConfirmations, expiryMinutes: 30, expiredGraceMs: 60 * 60_000, ...over }
-    : { strategy: 'hd', xpub: over.xpub, requiredConfirmations, expiryMinutes: 30, expiredGraceMs: 60 * 60_000, ...over }
+    ? { strategy: 'static', address: STATIC, requiredConfirmations, expiryMinutes: 30, expiredGraceMs: 60 * 60_000, ...intentOver }
+    : { strategy: 'hd', xpub: over.xpub, requiredConfirmations, expiryMinutes: 30, expiredGraceMs: 60 * 60_000, ...intentOver }
   const intents = createIntentService({ store, webhooks, now: clock, config })
-  const watcher = createWatcher({ store, client, intents, webhooks, now: clock, log: () => {}, config: { pollIntervalMs: 1000, timestampSkewMs: 60_000 } })
+  const watcher = createWatcher({ store, client, intents, webhooks, now: clock, log: () => {}, config: { pollIntervalMs: 1000, timestampSkewMs: 60_000, ...over.watcher } })
   return { store, events, client, intents, watcher, setNow: (t) => { now = t } }
 }
 
@@ -307,7 +308,7 @@ test('event log: every state transition and every matched transfer is recorded o
 // ── reorgs / dropped transactions ──────────────────────────────────────────
 
 test('reorg: an unconfirmed transfer that vanishes from the chain is dropped and the intent returns to pending', async () => {
-  const { store, events, client, intents, watcher } = setup()
+  const { store, events, client, intents, watcher } = setup({ over: { watcher: { dropAfterMisses: 1 } } })
   const pi = intents.create({ amount: '10', webhookUrl: 'https://m.test/h' })
   client.trc20[STATIC] = [transfer({ confirmed: false })]
   await watcher.tick()
@@ -334,7 +335,7 @@ test('reorg: an unconfirmed transfer that vanishes from the chain is dropped and
 })
 
 test('reorg: a dropped transfer that reappears is revived and counted again', async () => {
-  const { store, client, intents, watcher } = setup()
+  const { store, client, intents, watcher } = setup({ over: { watcher: { dropAfterMisses: 1 } } })
   const pi = intents.create({ amount: '10' })
   client.trc20[STATIC] = [transfer({ confirmed: false })]
   await watcher.tick()
@@ -403,7 +404,7 @@ test('reorg: a confirmed (final) payment is never re-checked or dropped', async 
 })
 
 test('reorg: a late unconfirmed transfer on an expired intent that is dropped returns the intent to expired without a second expiry webhook', async () => {
-  const { store, events, client, intents, watcher, setNow } = setup()
+  const { store, events, client, intents, watcher, setNow } = setup({ over: { watcher: { dropAfterMisses: 1 } } })
   const pi = intents.create({ amount: '10', webhookUrl: 'https://m.test/h' })
   setNow(NOW + 31 * 60_000)
   await watcher.tick()
@@ -448,4 +449,84 @@ test('memo: wins over an exact amount match on another order', async () => {
   await watcher.tick()
   assert.equal(store.getIntent(a.id).status, 'paid', 'memo names a; amount happened to be b\'s tag')
   assert.equal(store.getIntent(b.id).status, 'pending')
+})
+
+// ── review findings ────────────────────────────────────────────────────────
+
+test('a transfer already credited to a settled order is never re-matched to a new order with the same amount', async () => {
+  const { store, client, intents, watcher, setNow } = setup()
+  const a = intents.create({ amount: '10' })
+  client.trc20[STATIC] = [transfer({ confirmed: true })]
+  client.txInfo['aa'.repeat(32)] = { blockNumber: HEAD - 100 }
+  await watcher.tick()
+  assert.equal(store.getIntent(a.id).status, 'paid')
+  // a's amount is free again; b asks for the same amount a minute later while a's tx is still in the feed
+  setNow(NOW + 60_000)
+  const b = intents.create({ amount: '10' })
+  assert.equal(b.expectedUnits, a.expectedUnits)
+  await watcher.tick()
+  await watcher.tick()
+  assert.equal(store.getIntent(b.id).status, 'pending')
+  assert.deepEqual(store.eventsForIntent(b.id), [])
+  assert.equal(store.paymentsForIntent(a.id).length, 1)
+  assert.equal(watcher.stats.matched, 1)
+  assert.equal(watcher.stats.unmatched, 0, 'a settled tx is neither matched nor counted as stray')
+})
+
+test('a transient empty receipt does not wipe a known block number or regress confirmations', async () => {
+  const { store, client, intents, watcher } = setup()
+  const pi = intents.create({ amount: '10' })
+  client.trc20[STATIC] = [transfer({ confirmed: true })]
+  client.txInfo['aa'.repeat(32)] = { blockNumber: HEAD - 10 }
+  await watcher.tick()
+  assert.equal(store.getIntent(pi.id).confirmations, 11)
+  delete client.txInfo['aa'.repeat(32)] // node hiccup: {} for a tx the feed still lists
+  client.head = HEAD + 1
+  await watcher.tick()
+  assert.equal(store.paymentsForIntent(pi.id)[0].blockNumber, HEAD - 10)
+  assert.equal(store.getIntent(pi.id).confirmations, 12)
+})
+
+test('a transfer missing from one poll is not dropped; it takes dropAfterMisses consecutive misses, and a reappearance resets the count', async () => {
+  const { store, events, client, intents, watcher } = setup()
+  assert.equal(watcher.config.dropAfterMisses, 3)
+  const pi = intents.create({ amount: '10', webhookUrl: 'https://m.test/h' })
+  client.trc20[STATIC] = [transfer({ confirmed: false })]
+  await watcher.tick()
+  client.trc20[STATIC] = []
+  await watcher.tick()
+  await watcher.tick()
+  assert.equal(store.getIntent(pi.id).status, 'confirming', 'two misses are tolerated')
+  assert.equal(store.paymentsForIntent(pi.id)[0].misses, 2)
+  client.trc20[STATIC] = [transfer({ confirmed: false })]
+  await watcher.tick()
+  assert.equal(store.paymentsForIntent(pi.id)[0].misses, 0)
+  assert.equal(events.filter((e) => e[1] === 'payment.confirming').length, 1, 'no flapping, no duplicate webhook')
+  client.trc20[STATIC] = []
+  await watcher.tick()
+  await watcher.tick()
+  assert.equal(store.getIntent(pi.id).status, 'confirming')
+  await watcher.tick()
+  assert.equal(store.getIntent(pi.id).status, 'pending')
+  assert.equal(store.paymentsForIntent(pi.id)[0].dropped, true)
+  assert.deepEqual(store.eventsForIntent(pi.id).map((e) => e.type), ['payment.seen', 'payment.confirming', 'payment.dropped', 'payment.reverted'])
+})
+
+test('revert to expired does not repeat the expiry webhook for an intent whose expiry predates the event log', async () => {
+  const { store, events, client, intents, watcher, setNow } = setup()
+  const pi = intents.create({ amount: '10', webhookUrl: 'https://m.test/h' })
+  setNow(NOW + 31 * 60_000)
+  await watcher.tick()
+  assert.equal(store.getIntent(pi.id).status, 'expired')
+  store.db.prepare('DELETE FROM intent_events WHERE intent_id = ?').run(pi.id) // expired before this release: no audit rows
+  // the fake dispatcher does not persist deliveries; make the real table say it was delivered
+  store.insertWebhook({ id: 'wh_1', intentId: pi.id, event: 'payment.expired', url: 'https://m.test/h', payload: '{}', nextAttemptAt: NOW, createdAt: NOW })
+  client.trc20[STATIC] = [transfer({ timestamp: NOW + 32 * 60_000, confirmed: false })]
+  setNow(NOW + 32 * 60_000)
+  await watcher.tick()
+  assert.equal(store.getIntent(pi.id).status, 'confirming')
+  client.trc20[STATIC] = []
+  for (let i = 0; i < 3; i++) await watcher.tick()
+  assert.equal(store.getIntent(pi.id).status, 'expired')
+  assert.equal(events.filter((e) => e[1] === 'payment.expired').length, 1)
 })

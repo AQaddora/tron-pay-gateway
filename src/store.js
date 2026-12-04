@@ -47,6 +47,7 @@ const SCHEMA = `
     confirmations INTEGER NOT NULL DEFAULT 0,
     confirmed INTEGER NOT NULL DEFAULT 0,
     dropped INTEGER NOT NULL DEFAULT 0,
+    misses INTEGER NOT NULL DEFAULT 0,
     seen_at INTEGER NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_payments_intent ON payments(intent_id);
@@ -86,7 +87,10 @@ const SCHEMA = `
 `
 
 /** [table, column, ddl] added after the first release; applied to databases created before them. */
-const ADDED_COLUMNS = [['payments', 'dropped', 'INTEGER NOT NULL DEFAULT 0']]
+const ADDED_COLUMNS = [
+  ['payments', 'dropped', 'INTEGER NOT NULL DEFAULT 0'],
+  ['payments', 'misses', 'INTEGER NOT NULL DEFAULT 0'],
+]
 
 const INTENT_FIELDS = {
   status: 'status',
@@ -172,6 +176,7 @@ function rowToPayment(r) {
     confirmations: r.confirmations,
     confirmed: bool(r.confirmed),
     dropped: bool(r.dropped),
+    misses: r.misses,
     seenAt: r.seen_at,
   }
 }
@@ -244,14 +249,16 @@ export function openStore(file) {
       WHERE address = @address AND asset = @asset
         AND (status IN ('pending', 'confirming') OR (status = 'expired' AND expires_at > @cutoff))`),
     upsertPayment: db.prepare(`
-      INSERT INTO payments (tx_id, intent_id, asset, from_address, to_address, value_units, block_number, block_timestamp, confirmations, confirmed, dropped, seen_at)
-      VALUES (@tx_id, @intent_id, @asset, @from_address, @to_address, @value_units, @block_number, @block_timestamp, @confirmations, @confirmed, @dropped, @seen_at)
+      INSERT INTO payments (tx_id, intent_id, asset, from_address, to_address, value_units, block_number, block_timestamp, confirmations, confirmed, dropped, misses, seen_at)
+      VALUES (@tx_id, @intent_id, @asset, @from_address, @to_address, @value_units, @block_number, @block_timestamp, @confirmations, @confirmed, @dropped, 0, @seen_at)
       ON CONFLICT(tx_id) DO UPDATE SET
         block_number = excluded.block_number,
         confirmations = excluded.confirmations,
         confirmed = excluded.confirmed,
-        dropped = excluded.dropped`),
+        dropped = excluded.dropped,
+        misses = 0`),
     markPaymentDropped: db.prepare('UPDATE payments SET dropped = ? WHERE tx_id = ?'),
+    bumpPaymentMisses: db.prepare('UPDATE payments SET misses = misses + 1 WHERE tx_id = ? RETURNING misses'),
     paymentsForIntent: db.prepare('SELECT * FROM payments WHERE intent_id = ? ORDER BY block_timestamp ASC'),
     insertEvent: db.prepare('INSERT INTO intent_events (intent_id, type, data, created_at) VALUES (@intent_id, @type, @data, @created_at)'),
     eventsForIntent: db.prepare('SELECT * FROM intent_events WHERE intent_id = ? ORDER BY id ASC'),
@@ -364,6 +371,16 @@ export function openStore(file) {
       })
     },
     markPaymentDropped: (txId, dropped = true) => q.markPaymentDropped.run(dropped ? 1 : 0, txId),
+    /** Count one more poll in which the chain did not show this payment; returns the new count. */
+    bumpPaymentMisses: (txId) => q.bumpPaymentMisses.get(txId)?.misses ?? 0,
+    /** Map<txId, Payment> for the given tx ids, whatever the state of their intents. */
+    paymentsByTxIds(txIds) {
+      const out = new Map()
+      if (txIds.length === 0) return out
+      const marks = txIds.map(() => '?').join(',')
+      for (const r of prep(`SELECT * FROM payments WHERE tx_id IN (${marks})`).all(...txIds)) out.set(r.tx_id, rowToPayment(r))
+      return out
+    },
     paymentsForIntent: (intentId) => q.paymentsForIntent.all(intentId).map(rowToPayment),
     /** Map<intentId, Payment[]> for many intents in one query. */
     paymentsForIntents(intentIds) {

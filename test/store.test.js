@@ -192,11 +192,22 @@ test('payments: dropped flag round-trips, is updated on upsert and can be set di
   assert.equal(store.paymentsForIntent('pi_1')[0].dropped, false)
   store.markPaymentDropped(p.txId, true)
   assert.equal(store.paymentsForIntent('pi_1')[0].dropped, true)
-  // the tx shows up again on chain -> upsert revives it
+  // consecutive misses are counted; the tx showing up again resets them and revives it
+  assert.equal(store.bumpPaymentMisses(p.txId), 1)
+  assert.equal(store.bumpPaymentMisses(p.txId), 2)
+  assert.equal(store.paymentsForIntent('pi_1')[0].misses, 2)
   store.upsertPayment({ ...p, blockNumber: 5, confirmations: 3 })
   const got = store.paymentsForIntent('pi_1')[0]
   assert.equal(got.dropped, false)
+  assert.equal(got.misses, 0)
   assert.equal(got.blockNumber, 5)
+  // lookup by tx id spans every intent, whatever its status
+  store.insertIntent(base({ id: 'pi_2', status: 'paid' }))
+  store.upsertPayment({ ...p, txId: 'bb'.repeat(32), intentId: 'pi_2' })
+  const byTx = store.paymentsByTxIds(['aa'.repeat(32), 'bb'.repeat(32), 'cc'.repeat(32)])
+  assert.deepEqual([...byTx.keys()].sort(), ['aa'.repeat(32), 'bb'.repeat(32)])
+  assert.equal(byTx.get('bb'.repeat(32)).intentId, 'pi_2')
+  assert.equal(store.paymentsByTxIds([]).size, 0)
 })
 
 test('openStore migrates a database created before the dropped column and the events table existed', async () => {
@@ -223,6 +234,7 @@ test('openStore migrates a database created before the dropped column and the ev
   const store = openStore(file)
   try {
     assert.equal(store.paymentsForIntent('pi_old')[0].dropped, false)
+    assert.equal(store.paymentsForIntent('pi_old')[0].misses, 0)
     store.logEvent({ intentId: 'pi_old', type: 'payment.confirming', at: 3 })
     assert.equal(store.eventsForIntent('pi_old').length, 1)
   } finally {

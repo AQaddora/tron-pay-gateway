@@ -91,6 +91,9 @@ test('recorded Nile transfer seen in the unconfirmed feed, then missing with an 
   phase = 'gone'
   setNow(TX_TS + 120_000)
   await watcher.tick()
+  assert.equal(store.getIntent(pi.id).status, 'confirming', 'one miss is tolerated')
+  await watcher.tick()
+  await watcher.tick()
   assert.equal(watcher.stats.lastError, null)
   assert.equal(store.getIntent(pi.id).status, 'pending')
   assert.equal(store.paymentsForIntent(pi.id)[0].dropped, true)

@@ -21,6 +21,12 @@ const DEFAULTS = {
   concurrency: 4,
   /** tolerate clocks/blocks slightly behind the order creation time */
   timestampSkewMs: 10 * 60_000,
+  /**
+   * Consecutive polls in which a not-yet-final transfer is absent from the feeds
+   * AND unknown to the node before it counts as reorged away. TronGrid is
+   * load-balanced, so one backend may lag a tick behind another.
+   */
+  dropAfterMisses: 3,
 }
 
 /** Run `fn` over `items` with at most `limit` in flight. */
@@ -92,7 +98,8 @@ export function createWatcher({ store, client, intents, webhooks, now = Date.now
     if (known?.confirmed && !known.dropped && Number.isInteger(known.blockNumber)) return { blockNumber: known.blockNumber, failed: false }
     if (!transfer.confirmed) return { blockNumber: null, failed: false }
     const info = await client.getTransactionInfo(transfer.txId)
-    if (!info) return { blockNumber: null, failed: false }
+    // A momentarily empty receipt must not erase what we already know.
+    if (!info) return { blockNumber: known?.dropped ? null : known?.blockNumber ?? null, failed: false }
     return { blockNumber: info.blockNumber, failed: !info.success }
   }
 
@@ -139,11 +146,13 @@ export function createWatcher({ store, client, intents, webhooks, now = Date.now
     }
     await mapConcurrent(missing, cfg.concurrency, async (p) => {
       const info = await client.getTransactionInfo(p.txId)
-      if (!info || !info.success) {
-        dropPayment(p, t, info ? 'failed' : 'unknown to node')
-      } else {
+      if (info && info.success) {
         const confirmations = confirmationsAt(head, info.blockNumber)
         store.upsertPayment({ ...p, blockNumber: info.blockNumber, confirmations, confirmed: confirmations >= intentById(group, p.intentId).requiredConfirmations })
+      } else if (info) {
+        dropPayment(p, t, 'failed')
+      } else if (store.bumpPaymentMisses(p.txId) >= cfg.dropAfterMisses) {
+        dropPayment(p, t, 'unknown to node')
       }
       touched.add(p.intentId)
     })
@@ -162,8 +171,12 @@ export function createWatcher({ store, client, intents, webhooks, now = Date.now
     const updated = store.updateIntent(intent.id, { ...patch, status }, t)
     event(intent.id, 'payment.reverted', t, { to: status })
     log('intent reverted', { id: intent.id, to: status })
-    // An order that was already reported expired must not be reported twice.
-    if (status === 'expired' && !store.eventsForIntent(intent.id).some((e) => e.type === 'payment.expired')) {
+    // An order that was already reported expired must not be reported twice (the
+    // delivery table covers intents that expired before the event log existed).
+    const reported = () =>
+      store.eventsForIntent(intent.id).some((e) => e.type === 'payment.expired') ||
+      store.listWebhooks({ intentId: intent.id }).some((w) => w.event === 'payment.expired')
+    if (status === 'expired' && !reported()) {
       event(intent.id, 'payment.expired', t)
       webhooks.enqueue(updated, 'payment.expired')
     }
@@ -226,8 +239,6 @@ export function createWatcher({ store, client, intents, webhooks, now = Date.now
         }
         // One query for every known payment of every active intent.
         const paymentsByIntent = store.paymentsForIntents(active.map((i) => i.id))
-        const knownTx = new Map()
-        for (const list of paymentsByIntent.values()) for (const p of list) knownTx.set(p.txId, p)
         const touched = new Set()
 
         // Addresses are independent: poll a few at a time (TronGrid rate limits are per key).
@@ -235,13 +246,16 @@ export function createWatcher({ store, client, intents, webhooks, now = Date.now
           const [address, asset] = key.split('|')
           const minTimestamp = Math.min(...group.map((i) => i.createdAt)) - cfg.timestampSkewMs
           const transfers = await fetchTransfers(address, asset, minTimestamp)
+          // Rows for these txs whatever their intent's state: a tx credited to a
+          // settled order must never be matched again (idempotent across ticks).
+          const knownTx = store.paymentsByTxIds(transfers.map((x) => x.txId))
           const matched = []
           for (const transfer of transfers) {
             const known = knownTx.get(transfer.txId)
-            // A tx already credited to an order stays with it (idempotent across ticks).
+            if (known && !intentById(group, known.intentId)) continue // belongs to an order no longer watched
             const intent = known ? intentById(group, known.intentId) : matchIntent(transfer, group)
             if (intent) matched.push({ transfer, intent, known })
-            else if (!known) stats.unmatched++
+            else stats.unmatched++
           }
           const located = await mapConcurrent(matched, cfg.concurrency, ({ transfer, known }) => locate(transfer, known))
           const seen = new Set()
