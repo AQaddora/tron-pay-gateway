@@ -95,9 +95,15 @@ One variable, `TRON_NETWORK = mainnet | nile | shasta`, selects a preset in `src
 
 ## 7. Repo layout and the public repo
 
-**Decision: the gateway lives in `gateway/` of the public `AQaddora/aqaddoura.com` monorepo, as a self-contained package that is split-ready.** The brief said "open the public repo"; the monorepo *is* public, and keeping the package next to its first merchant means every change is exercised by a real store (`server/` consumes it as `file:../gateway`) in the same pull request. Everything a standalone repository needs ships inside `gateway/` (`package.json` with `repository.directory`, MIT `LICENSE`, README, this file, `CONTRIBUTING.md`, `SECURITY.md`, docs, tests); only the workflow file lives at the repo root because GitHub reads workflows from there. A `git subtree split -P gateway` into its own repository therefore preserves history and needs one file moved. That split happens when there is a second merchant or an npm publish, not before.
+**Decision: one source tree, two repositories.** Development happens in `gateway/` of the `AQaddora/aqaddoura.com` monorepo, next to the first merchant (`server/` consumes the package as `file:../gateway`), so every change is exercised by a real store in the same pull request. That monorepo is **private** (it holds the whole site), so the public home is **<https://github.com/AQaddora/tron-pay-gateway>**: a `git subtree split` of `gateway/`, pushed from the monorepo after each merge to `main`:
 
-**License boundary**: `gateway/` is MIT. The rest of the monorepo (site, server, infra) stays "all rights reserved" as stated in the root README.
+```bash
+git subtree push --prefix gateway git@github.com:AQaddora/tron-pay-gateway.git main
+```
+
+Everything a standalone repository needs ships inside `gateway/` (`package.json`, MIT `LICENSE`, README, this file, `CONTRIBUTING.md`, `SECURITY.md`, docs, tests, and its own `.github/workflows/ci.yml`, which is inert in the monorepo and live at the root of the public repo). Issues and pull requests on the public repo are welcome; the maintainer ports them into the monorepo and the next subtree push closes the loop. When a second merchant or an npm publish appears, development moves to the public repo and the monorepo consumes a published version instead (*later*).
+
+**License boundary**: `gateway/`, and therefore the public repo, is MIT. The rest of the monorepo stays "all rights reserved" as stated in its root README.
 
 ```
 gateway/
@@ -107,12 +113,13 @@ gateway/
 │               store.js, serialize.js, ids.js, tron/{client,hd,address,amount,index}.js
 ├── public/     checkout.html, dashboard.html, gateway.css
 ├── docs/       API.md, WEBHOOKS.md, DEPLOY.md, INTEGRATION.md, images/
-└── test/       *.test.js mirroring src/ (http, intents, watcher, webhooks, store, client, hd, address, amount),
-                fixtures/ captured from Nile, live.nile.test.js
-.github/workflows/gateway-ci.yml
+├── test/       *.test.js mirroring src/ (http, intents, watcher, webhooks, store, client, hd, address, amount),
+│               fixtures/ captured from Nile, live.nile.test.js
+└── .github/workflows/ci.yml      CI of the public repo (tests on Node 20 + 22, npm pack, weekly Nile replay)
+.github/workflows/gateway-ci.yml  CI of the monorepo (same, plus the first merchant's integration tests in server/)
 ```
 
-**CI** (`.github/workflows/gateway-ci.yml`): on pull requests and pushes to `main` that touch `gateway/**` or `server/**`: gateway tests on Node 20 and 22, `npm pack --dry-run`, and the first merchant's integration tests in `server/` (they consume the package by path and catch API breaks). The read-only Nile replay runs weekly and on demand, never on pull requests, so a TronGrid hiccup cannot block a merge.
+**CI**: both workflows run the gateway tests on Node 20 and 22 plus `npm pack --dry-run` on pull requests and pushes to `main`; the monorepo one also runs the first merchant's integration tests in `server/` (they consume the package by path and catch API breaks). The read-only Nile replay runs weekly and on demand, never on pull requests, so a TronGrid hiccup cannot block a merge.
 
 **Dependency direction**: `server/` → `gateway/`. Nothing in `gateway/` imports from `server/` or `front/`.
 
@@ -130,11 +137,11 @@ gateway/
 | D8 | Over-payment accepted and reported | reject / hold | §3 |
 | D9 | Durable webhooks, frozen payload, first attempt + 8 retries | fire-and-forget | §3 |
 | D10 | SQLite, one file, integer base units | Postgres; floats | §4 |
-| D11 | Stay in the monorepo, split-ready | separate repo now | §7 |
+| D11 | Develop in the private monorepo next to the first merchant; publish as a subtree split to the public repo | develop in the public repo now (loses the live-merchant loop per PR); make the whole monorepo public | §7 |
 | D12 | `TRON_NETWORK` preset, network echoed in responses | separate builds per network | §6 |
 | D13 | Plain HTML checkout | React/Vite bundle | §2 |
 | D14 | SDK = library + webhook verifier + HTTP; typed client *later* | clients in several languages up front | §2 |
 
 ## 9. Later (decided, not built)
 
-Typed HTTP client `tron-pay-gateway/client`; address-pool strategy; multiple API keys; other TRC-20 tokens via config; `meta.schema_version` + migration runner; opt-in refund module in its own process; `git subtree split` + npm publish when a second merchant appears.
+Typed HTTP client `tron-pay-gateway/client`; address-pool strategy; multiple API keys; other TRC-20 tokens via config; `meta.schema_version` + migration runner; opt-in refund module in its own process; move development to the public repo + npm publish when a second merchant appears.

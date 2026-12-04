@@ -4,8 +4,8 @@
 
 ```bash
 sudo useradd -r -m -d /opt/tron-gateway tron-gateway
-sudo -u tron-gateway git clone https://github.com/AQaddora/aqaddoura.com.git /opt/tron-gateway/src
-cd /opt/tron-gateway/src/gateway && sudo -u tron-gateway npm ci --omit=dev
+sudo -u tron-gateway git clone https://github.com/AQaddora/tron-pay-gateway.git /opt/tron-gateway/src
+cd /opt/tron-gateway/src && sudo -u tron-gateway npm ci --omit=dev
 sudo -u tron-gateway cp .env.example .env && sudo -u tron-gateway nano .env   # fill in keys, address/xpub, mainnet
 ```
 
@@ -18,7 +18,7 @@ After=network-online.target
 
 [Service]
 User=tron-gateway
-WorkingDirectory=/opt/tron-gateway/src/gateway
+WorkingDirectory=/opt/tron-gateway/src
 ExecStart=/usr/bin/node bin/server.js
 Restart=always
 RestartSec=3

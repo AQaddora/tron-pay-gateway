@@ -1,0 +1,56 @@
+# CI of the public repository AQaddora/tron-pay-gateway (the subtree split of
+# gateway/ in the aqaddoura.com monorepo, see ARCHITECTURE.md §7). Inside the
+# monorepo this nested file is inert; GitHub only reads .github/ at the root.
+# Unit tests never touch the network; the read-only Nile replay runs on a
+# schedule and on demand only, so a TronGrid hiccup can never block a merge.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '17 4 * * 1' # Mondays 04:17 UTC, live Nile replay
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: tests (node ${{ matrix.node }})
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [20, 22]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - name: package is publishable
+        run: npm pack --dry-run
+
+  live-nile:
+    name: read-only replay against Nile testnet
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run test:live
+        env:
+          TRON_API_KEY: ${{ secrets.TRON_API_KEY }} # optional; empty falls back to the anonymous TronGrid tier

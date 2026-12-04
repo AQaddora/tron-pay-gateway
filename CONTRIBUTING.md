@@ -7,12 +7,12 @@ Thanks for helping. This file is the short version of how we work; [`ARCHITECTUR
 - **Receive-only, forever, in this package.** Nothing that holds or uses a private key is accepted here (no sweeps, refunds, payouts). See ARCHITECTURE §5.
 - **Money is integer base units** (`BigInt`), never floats. Decimal strings only at the API edge (`src/tron/amount.js`).
 - **No new runtime dependencies without a reason in the PR.** The package is deliberately small (Express, better-sqlite3, qrcode, the `@scure`/`@noble` crypto set).
-- **`gateway/` imports nothing from `server/` or `front/`.** The dependency arrow points one way: the site uses the gateway.
+- **The gateway imports nothing from the host site.** The dependency arrow points one way: the site uses the gateway.
 - Never commit `.env`, a database file, a mnemonic, an xpub of a real wallet, or an API key. `.env.example` holds placeholders only. Fixtures in `test/fixtures/` come from the public Nile testnet.
 
 ## Set up
 
-Follow the README quick start with `TRON_NETWORK=nile`, then `npm run dev`. Node 20 or 22. `better-sqlite3` compiles a native binding; if the install fails, check you have a C++ toolchain and Python 3.
+Clone <https://github.com/AQaddora/tron-pay-gateway>, follow the README quick start with `TRON_NETWORK=nile`, then `npm run dev`. Node 20 or 22. `better-sqlite3` compiles a native binding; if the install fails, check you have a C++ toolchain and Python 3.
 
 ## Tests first
 
@@ -34,8 +34,8 @@ Layout: `test/<module>.test.js` mirrors `src/` (http, intents, watcher, webhooks
 
 1. Branch from `main`.
 2. Write the test, make it pass, keep the diff focused. Update `docs/API.md` / `docs/WEBHOOKS.md` / `.env.example` in the same PR when the wire format or configuration changes.
-3. Run `npm test` in `gateway/` **and** `npm test` in `../server` (the first live store integrates the package by path and will catch API breaks).
-4. Open a pull request against `main`. Title: what changed, in the imperative. Body: what, how you verified it, what is left. CI (`.github/workflows/gateway-ci.yml`) must be green.
+3. Run `npm test`. (Maintainers working in the monorepo also run `npm test` in `../server`: the first live store integrates the package by path and catches API breaks.)
+4. Open a pull request against `main` of the public repo. Title: what changed, in the imperative. Body: what, how you verified it, what is left. CI must be green. The maintainer ports accepted changes into the monorepo, and the next subtree push brings them back here with your authorship intact.
 5. Commits in English, present tense, scoped (`watcher: …`, `docs: …`).
 
 ## Style

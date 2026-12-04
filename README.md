@@ -1,6 +1,6 @@
 # tron-pay-gateway
 
-[![gateway CI](https://github.com/AQaddora/aqaddoura.com/actions/workflows/gateway-ci.yml/badge.svg)](https://github.com/AQaddora/aqaddoura.com/actions/workflows/gateway-ci.yml) [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![ci](https://github.com/AQaddora/tron-pay-gateway/actions/workflows/ci.yml/badge.svg)](https://github.com/AQaddora/tron-pay-gateway/actions/workflows/ci.yml) [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 Self-hosted, open-source payment gateway for **TRON**. Accept **USDT (TRC-20)** and **TRX** on your own server, with no custodian, no KYC middleman and no fees beyond network costs.
 
@@ -17,15 +17,15 @@ Self-hosted, open-source payment gateway for **TRON**. Accept **USDT (TRC-20)** 
 | --- | --- | --- |
 | ![checkout](docs/images/checkout.png) | ![paid](docs/images/checkout-paid.png) | ![dashboard](docs/images/dashboard.png) |
 
-> First live store: [aqaddoura.com/store](https://aqaddoura.com/store) runs on this gateway (see [`docs/INTEGRATION.md`](docs/INTEGRATION.md) for exactly how).
+> First live store: [aqaddoura.com/store](https://aqaddoura.com/store) runs on this gateway (see [`docs/INTEGRATION.md`](docs/INTEGRATION.md) for exactly how). This repository is the published mirror of `gateway/` in that site's monorepo; see [`ARCHITECTURE.md` §7](ARCHITECTURE.md#7-repo-layout-and-the-public-repo).
 
 ---
 
 ## Quick start (5 minutes, testnet)
 
 ```bash
-git clone https://github.com/AQaddora/aqaddoura.com.git
-cd aqaddoura.com/gateway
+git clone https://github.com/AQaddora/tron-pay-gateway.git
+cd tron-pay-gateway
 npm install
 cp .env.example .env
 ```
