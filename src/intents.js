@@ -1,0 +1,172 @@
+// Payment-intent service: validation, deposit-address assignment and expiry.
+//
+// Two address strategies:
+//   hd      — a fresh address per order derived from the merchant's account
+//             xpub (m/44'/195'/0'/0/i). Any amount landing there belongs to the
+//             order, so partial and over-payments are handled naturally.
+//   static  — one merchant address for everything. TRC-20 transfers have no
+//             memo field, so each open order is given a unique amount (the
+//             requested amount plus a tiny tag in the last 4 decimals) and the
+//             customer must pay exactly that.
+import { newId } from './ids.js'
+import { toUnits, assertAsset } from './tron/amount.js'
+import { isValidAddress } from './tron/address.js'
+import { deriveAddress, isValidXpub } from './tron/hd.js'
+
+export class ValidationError extends Error {
+  constructor(message, field) {
+    super(message)
+    this.name = 'ValidationError'
+    this.field = field
+    this.status = 400
+  }
+}
+
+export const STRATEGIES = ['hd', 'static']
+const MAX_TAG_UNITS = 9_999n // tag lives in the last four decimals: up to 0.009999
+const MAX_METADATA_BYTES = 4096
+const MAX_REFERENCE_LEN = 200
+const MAX_DESCRIPTION_LEN = 500
+const MAX_EXPIRY_MINUTES = 7 * 24 * 60
+
+function validateUrl(value, field) {
+  if (value === undefined || value === null || value === '') return null
+  if (typeof value !== 'string') throw new ValidationError(`${field} must be a string`, field)
+  let url
+  try {
+    url = new URL(value)
+  } catch {
+    throw new ValidationError(`${field} is not a valid URL`, field)
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new ValidationError(`${field} must be http(s)`, field)
+  return url.toString()
+}
+
+function validateText(value, field, max) {
+  if (value === undefined || value === null || value === '') return null
+  if (typeof value !== 'string') throw new ValidationError(`${field} must be a string`, field)
+  if (value.length > max) throw new ValidationError(`${field} is longer than ${max} characters`, field)
+  return value
+}
+
+export function validateConfig(config = {}) {
+  const strategy = config.strategy ?? 'static'
+  if (!STRATEGIES.includes(strategy)) throw new Error(`intents: unknown strategy "${strategy}" (expected ${STRATEGIES.join('|')})`)
+  if (strategy === 'hd' && !isValidXpub(config.xpub)) throw new Error('intents: hd strategy needs a valid account xpub (m/44\'/195\'/0\')')
+  if (strategy === 'static' && !isValidAddress(config.address)) throw new Error('intents: static strategy needs a valid merchant TRON address')
+  return {
+    strategy,
+    xpub: config.xpub ?? null,
+    address: config.address ?? null,
+    requiredConfirmations: Number.isInteger(config.requiredConfirmations) && config.requiredConfirmations > 0 ? config.requiredConfirmations : 19,
+    expiryMinutes: Number.isFinite(config.expiryMinutes) && config.expiryMinutes > 0 ? config.expiryMinutes : 30,
+    maxAmountUnits: config.maxAmount !== undefined && config.maxAmount !== null ? toUnits(String(config.maxAmount)) : null,
+  }
+}
+
+/**
+ * @param {object} deps
+ * @param {ReturnType<import('./store.js').openStore>} deps.store
+ * @param {{enqueue(intent, event): any}} [deps.webhooks]
+ * @param {() => number} [deps.now]
+ * @param {object} deps.config  see validateConfig()
+ */
+export function createIntentService({ store, webhooks, now = Date.now, config }) {
+  const cfg = validateConfig(config)
+
+  function pickExpectedUnits(amountUnits, asset) {
+    if (cfg.strategy === 'hd') return amountUnits
+    const inUse = store.expectedUnitsInUse(cfg.address, asset)
+    if (!inUse.has(amountUnits)) return amountUnits
+    // Random small tags read better to customers than sequential ones and keep
+    // concurrent orders from guessing each other's amounts.
+    for (let attempt = 0; attempt < 20_000; attempt++) {
+      const tag = 1n + BigInt(Math.floor(Math.random() * Number(MAX_TAG_UNITS)))
+      const candidate = amountUnits + tag
+      if (!inUse.has(candidate)) return candidate
+    }
+    throw new ValidationError('too many open orders for this amount; try again shortly', 'amount')
+  }
+
+  return {
+    config: cfg,
+
+    /** Create a payment intent. Throws ValidationError on bad input. */
+    create(input = {}) {
+      let amountUnits
+      try {
+        amountUnits = toUnits(input.amount)
+      } catch (err) {
+        throw new ValidationError(`amount: ${err.message}`, 'amount')
+      }
+      if (amountUnits <= 0n) throw new ValidationError('amount must be greater than zero', 'amount')
+      if (cfg.maxAmountUnits !== null && amountUnits > cfg.maxAmountUnits) {
+        throw new ValidationError('amount exceeds the configured maximum', 'amount')
+      }
+      let asset
+      try {
+        asset = assertAsset(input.asset ?? 'USDT')
+      } catch (err) {
+        throw new ValidationError(err.message, 'asset')
+      }
+      const metadata = input.metadata ?? {}
+      if (typeof metadata !== 'object' || Array.isArray(metadata)) throw new ValidationError('metadata must be an object', 'metadata')
+      if (Buffer.byteLength(JSON.stringify(metadata)) > MAX_METADATA_BYTES) {
+        throw new ValidationError(`metadata exceeds ${MAX_METADATA_BYTES} bytes`, 'metadata')
+      }
+      const expiresInMinutes = input.expiresInMinutes ?? cfg.expiryMinutes
+      if (!Number.isFinite(expiresInMinutes) || expiresInMinutes < 1 || expiresInMinutes > MAX_EXPIRY_MINUTES) {
+        throw new ValidationError(`expiresInMinutes must be between 1 and ${MAX_EXPIRY_MINUTES}`, 'expiresInMinutes')
+      }
+
+      const t = now()
+      const expectedUnits = pickExpectedUnits(amountUnits, asset)
+      let address = cfg.address
+      let addressIndex = null
+      if (cfg.strategy === 'hd') {
+        addressIndex = store.nextAddressIndex()
+        address = deriveAddress(cfg.xpub, addressIndex)
+      }
+
+      return store.insertIntent({
+        id: newId('pi'),
+        status: 'pending',
+        asset,
+        amountUnits,
+        expectedUnits,
+        address,
+        addressIndex,
+        strategy: cfg.strategy,
+        reference: validateText(input.reference, 'reference', MAX_REFERENCE_LEN),
+        description: validateText(input.description, 'description', MAX_DESCRIPTION_LEN),
+        metadata,
+        webhookUrl: validateUrl(input.webhookUrl, 'webhookUrl'),
+        successUrl: validateUrl(input.successUrl, 'successUrl'),
+        cancelUrl: validateUrl(input.cancelUrl, 'cancelUrl'),
+        requiredConfirmations: cfg.requiredConfirmations,
+        createdAt: t,
+        expiresAt: t + Math.round(expiresInMinutes * 60_000),
+      })
+    },
+
+    get: (id) => store.getIntent(id),
+
+    list({ status, limit = 50, offset = 0 } = {}) {
+      const lim = Math.min(Math.max(Number(limit) || 50, 1), 200)
+      const off = Math.max(Number(offset) || 0, 0)
+      return { items: store.listIntents({ status, limit: lim, offset: off }), total: store.countIntents({ status }), limit: lim, offset: off }
+    },
+
+    /** Mark pending intents past their expiry as expired. Returns how many flipped. */
+    expireDue(t = now()) {
+      let n = 0
+      for (const intent of store.listIntents({ status: 'pending', limit: 1000 })) {
+        if (intent.expiresAt > t) continue
+        const updated = store.updateIntent(intent.id, { status: 'expired' }, t)
+        webhooks?.enqueue(updated, 'payment.expired')
+        n++
+      }
+      return n
+    },
+  }
+}
