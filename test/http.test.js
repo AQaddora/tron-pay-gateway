@@ -188,3 +188,12 @@ test('createGateway refuses to start without secrets', () => {
   assert.throws(() => createGateway({ dbPath: ':memory:', apiKey: 'x'.repeat(20), strategy: 'static', address: STATIC, client: new FakeClient() }), /webhookSecret/)
   assert.throws(() => createGateway({ dbPath: ':memory:', apiKey: 'short', webhookSecret: 'x'.repeat(20), strategy: 'static', address: STATIC, client: new FakeClient() }), /apiKey/)
 })
+
+test('watcher never spins: a missing or invalid poll interval falls back to the 10 s default', async () => {
+  const { gateway } = await boot() // boot() passes no pollIntervalMs, like the README example
+  assert.equal(gateway.watcher.config.pollIntervalMs, 10_000)
+  const { optionsFromEnv } = await import('../src/index.js')
+  const bad = createGateway({ dbPath: ':memory:', apiKey: API_KEY, webhookSecret: 'whsec_test_secret_0123456789', strategy: 'static', address: STATIC, client: new FakeClient(), log: () => {}, pollIntervalMs: optionsFromEnv({ GATEWAY_POLL_INTERVAL_MS: 'abc' }).pollIntervalMs })
+  assert.equal(bad.watcher.config.pollIntervalMs, 10_000)
+  await bad.stop()
+})

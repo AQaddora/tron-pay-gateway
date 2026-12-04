@@ -23,6 +23,7 @@ export class ValidationError extends Error {
 }
 
 export const STRATEGIES = ['hd', 'static']
+export const INTENT_STATUSES = ['pending', 'confirming', 'paid', 'underpaid', 'expired']
 /** Literal token merchants may embed in reference/successUrl/cancelUrl; replaced with the new intent id. */
 export const ID_TOKEN = '{id}'
 const MAX_TAG_UNITS = 9_999n // tag lives in the last four decimals: up to 0.009999

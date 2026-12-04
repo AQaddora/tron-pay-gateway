@@ -32,7 +32,7 @@ How to mint, store and rotate keys: [KEYS.md](KEYS.md). A typed client for all o
 ```json
 { "error": { "code": "validation_error", "message": "amount must be greater than zero", "field": "amount" } }
 ```
-Codes: `validation_error` (400), `bad_request` (400), `unauthorized` (401), `insufficient_scope` (403), `not_found` (404), `rate_limited` (429), `internal_error` (500).
+Codes: `validation_error` (400), `bad_request` (400), `unauthorized` (401), `insufficient_scope` (403), `not_found` (404), `payload_too_large` (413), `rate_limited` (429), `internal_error` (500).
 
 ## Objects
 
@@ -45,7 +45,7 @@ Codes: `validation_error` (400), `bad_request` (400), `unauthorized` (401), `ins
 | `asset` | `USDT` \| `TRX` | |
 | `network` | `mainnet` \| `nile` \| `shasta` | |
 | `amount` | decimal string | what you asked for |
-| `expectedAmount` | decimal string | what the customer must send (`static` adds a tag, e.g. `25.0042`) |
+| `expectedAmount` | decimal string | what the customer must send — show this, not `amount`. Equal to `amount` unless the `static` strategy had to tag it (`25.0042`) because another open order on the shared address already uses that amount |
 | `receivedAmount` | decimal string | confirmed sum so far |
 | `address` | base58 | deposit address |
 | `addressIndex` | int \| null | HD index (`hd` strategy) |
@@ -144,7 +144,7 @@ Returns `201 PaymentIntent`. Validation runs before any address index or amount 
 - `GET /pay/:id` — hosted checkout page
 - `GET /pay/:id/qr.svg` — QR of the deposit address
 - `GET /dashboard` — merchant dashboard (asks for the API key client-side)
-- `GET /health` — `{ ok, network, strategy, requiredConfirmations, watcher }`
+- `GET /health` — `{ ok, network, strategy, requiredConfirmations, watcher }`; `ok` is `true` whenever the process answers, `watcher: { ticks, errors, lastError, lastTickAt, matched, unmatched, dropped }` tells you whether chain polling is healthy
 
 ### Documentation (no key)
 

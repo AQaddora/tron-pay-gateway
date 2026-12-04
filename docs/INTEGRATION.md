@@ -11,7 +11,7 @@ aqaddoura.com is the first live store on this gateway. It is a Vite/React SPA on
    - `POST /api/store/checkout { productId, asset, email? }` — rate-limited per IP; creates the intent **in-process** (`gateway.intents.create`) with `reference: '<product>-{id}'`, `successUrl: 'https://aqaddoura.com/store/thanks?pi={id}'` (the gateway fills `{id}`) and `webhookUrl` pointing back at this same server, then returns `{ checkoutUrl }`.
    - `POST /api/store/webhook` — `express.raw()` route that verifies the signature with `verifySignature()`; `payment.paid` stamps `paid_at` on the `store_orders` row (the fulfilment hook). Payment *state* is never mirrored: the receipt reads it live from the gateway.
    - `GET /api/store/orders/:id/download` — streams a paid digital product from `STORE_DOWNLOAD_DIR` (never from `front/public`); 402 until the gateway says `paid`.
-   - `GET /api/store/orders/:id/status` — tiny public status endpoint used by the thank-you page.
+   - `GET /api/store/orders/:id` — tiny public receipt endpoint used by the thank-you page (status read live from the gateway).
 
 ```
 https://api.aqaddoura.com/pay/pay/<pi_…>         hosted checkout

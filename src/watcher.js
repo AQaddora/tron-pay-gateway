@@ -49,6 +49,8 @@ export function createWatcher({ store, client, intents, webhooks, now = Date.now
   // Expired intents stay watched (and keep their amount tag reserved) for the
   // grace window configured on the intent service — one source of truth.
   const cfg = { ...DEFAULTS, ...config, expiredGraceMs: intents.config.expiredGraceMs }
+  // An undefined/NaN/0 interval would make setTimeout fire immediately and spin.
+  if (!Number.isFinite(cfg.pollIntervalMs) || cfg.pollIntervalMs <= 0) cfg.pollIntervalMs = DEFAULTS.pollIntervalMs
   const stats = { ticks: 0, errors: 0, lastError: null, lastTickAt: null, matched: 0, unmatched: 0, dropped: 0 }
   let timer = null
   let inFlight = null

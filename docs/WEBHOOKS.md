@@ -23,6 +23,8 @@ Set `webhookUrl` when creating a payment. The gateway POSTs a JSON event to it f
 }
 ```
 
+`data` is the merchant view of the intent ([API.md → PaymentIntent](API.md#paymentintent)) as it was at the moment of the event, with `payments[]`, **without** `events[]` and **without** `checkoutUrl`. Treat it as a notification: use `data.id` / `data.reference` to find your order, then read the current state from `GET /api/v1/payments/:id`.
+
 ## Headers
 
 ```
@@ -85,12 +87,28 @@ function verify(string $secret, string $header, string $body): bool {
 
 ## Retries
 
-Attempts are made at: immediately, then +1 m, +5 m, +15 m, +1 h, +3 h, +6 h, +12 h, +24 h (8 retries ≈ 2 days). After that the delivery is marked `failed` and can be re-sent from the dashboard or `POST /api/v1/webhooks/:id/redeliver`. Every delivery is persisted in SQLite **before** the first attempt, so restarts never lose events.
+Attempts are made at: immediately, then +1 m, +5 m, +15 m, +1 h, +3 h, +6 h, +12 h, +24 h (8 retries ≈ 2 days). **Any non-2xx answer or timeout counts as a failure and is retried** — a 400 for a bad signature included — so after rotating the secret, the deliveries that failed in between can simply be re-sent. After the last retry the delivery is marked `failed` and can be re-sent from the dashboard or `POST /api/v1/webhooks/:id/redeliver` (scope `webhooks:redeliver`). Every delivery is persisted in SQLite **before** the first attempt, so restarts never lose events.
 
-Your endpoint should respond within 10 s (the delivery timeout) — enqueue heavy work and return 200.
+Your endpoint should respond within 10 s (the delivery timeout) — enqueue heavy work and return 200. Return a 5xx on purpose when you could not act (your database or the gateway was unreachable): that is what makes the retry schedule work for you.
 
 ## Good practice
 
 - Treat `payment.paid` as the only fulfilment trigger; `confirming` is for UI.
-- Dedupe on `x-tron-gateway-delivery` (or `event.id`).
-- On receipt, optionally re-fetch `GET /api/v1/payments/:id` with your API key before fulfilling high-value orders.
+- Dedupe on `x-tron-gateway-delivery` (or `event.id`) before doing any work.
+- Verify the signature, then **re-fetch `GET /api/v1/payments/:id`** before fulfilling — always, not only for high-value orders. The webhook says *when* to look; the API says *what is true*.
+
+## Testing your receiver
+
+You do not need to pay on a testnet to test the receiver. Sign a payload yourself with the secret and POST it:
+
+```js
+import { signPayload } from 'tron-pay-gateway/webhooks' // or 'tron-pay-gateway/client'
+const body = JSON.stringify({ id: 'evt_test', object: 'event', type: 'payment.paid', created: new Date().toISOString(), data: { id: 'pi_0000000000000000', reference: 'order-1', status: 'paid' } })
+await fetch('http://localhost:4100/hooks/tron', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json', 'x-tron-gateway-signature': signPayload(process.env.GATEWAY_WEBHOOK_SECRET, body), 'x-tron-gateway-delivery': 'wh_test1' },
+  body,
+})
+```
+
+Expect 2xx for a good signature, 400 for a tampered one, and — because your handler re-fetches the intent — **no fulfilment** when the gateway does not actually know that intent as `paid`. To watch a real delivery end to end, create a pending intent with your `webhookUrl` and a short `expiresInMinutes`; `payment.expired` arrives when it lapses.

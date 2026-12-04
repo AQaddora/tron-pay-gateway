@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import QRCode from 'qrcode'
-import { ValidationError } from './intents.js'
+import { ValidationError, INTENT_STATUSES } from './intents.js'
 import { intentToJSON, intentToPublicJSON, eventToJSON } from './serialize.js'
 import { fromUnits } from './tron/amount.js'
 import { INTENT_ID_RE, WEBHOOK_ID_RE } from './ids.js'
@@ -175,8 +175,18 @@ export function createRouter({ store, client, intents, webhooks, watcher, keys, 
     res.status(201).json(withCheckout(intentToJSON(intent, { client })))
   })
 
+  // Express turns repeated/bracketed query keys into arrays and objects, which
+  // SQLite cannot bind — reject anything that is not a plain string up front.
+  const stringQuery = (req, name) => {
+    const v = req.query[name]
+    if (v === undefined || v === '') return undefined
+    if (typeof v !== 'string') throw new ValidationError(`${name} must be a single string`, name)
+    return v
+  }
   api.get('/payments', requireScope('payments:read'), (req, res) => {
-    const { items, total, limit, offset } = intents.list({ status: req.query.status, reference: req.query.reference, limit: req.query.limit, offset: req.query.offset })
+    const status = stringQuery(req, 'status')
+    if (status !== undefined && !INTENT_STATUSES.includes(status)) throw new ValidationError(`status must be one of ${INTENT_STATUSES.join(', ')}`, 'status')
+    const { items, total, limit, offset } = intents.list({ status, reference: stringQuery(req, 'reference'), limit: req.query.limit, offset: req.query.offset })
     res.json({ items: items.map((i) => withCheckout(intentToJSON(i, { client }))), total, limit, offset })
   })
 
@@ -241,7 +251,10 @@ export function createRouter({ store, client, intents, webhooks, watcher, keys, 
     if (err instanceof HttpError) {
       return res.status(err.status).json({ error: { code: err.code, message: err.message } })
     }
-    if (err?.type === 'entity.parse.failed' || err?.type === 'entity.too.large') {
+    if (err?.type === 'entity.too.large') {
+      return res.status(413).json({ error: { code: 'payload_too_large', message: 'request body exceeds 64 kB' } })
+    }
+    if (err?.type === 'entity.parse.failed') {
       return res.status(400).json({ error: { code: 'bad_request', message: 'malformed JSON body' } })
     }
     log('http error', { path: req.path, error: err?.message })

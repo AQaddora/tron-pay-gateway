@@ -6,11 +6,13 @@ A zero-dependency client for the merchant API, with TypeScript declarations. Nod
 import { GatewayClient, GatewayError, parseWebhook } from 'tron-pay-gateway/client'
 
 const gw = new GatewayClient({
-  baseUrl: 'https://api.aqaddoura.com/pay',   // where the gateway is mounted
+  baseUrl: 'https://api.aqaddoura.com/pay',   // where the gateway is mounted (trailing slash optional)
   apiKey: process.env.GATEWAY_API_KEY,         // a scoped key; omit for public endpoints only
   timeoutMs: 15_000,                           // per request (default)
 })
 ```
+
+`baseUrl` is the gateway's mount URL — `http://localhost:3100` for a standalone server, `https://host/pay` when mounted under a prefix. The client only ever reads `apiKey`; loading it from a file or a secret manager is your process's job (one line: `apiKey: fs.readFileSync(process.env.GATEWAY_API_KEY_FILE, 'utf8').trim()`). `checkoutUrl` values in responses are built by the gateway from its own `GATEWAY_PUBLIC_URL`, not from your `baseUrl`.
 
 ## Methods
 
@@ -63,6 +65,7 @@ try {
 | `unauthorized` | 401 | missing, wrong or revoked key |
 | `insufficient_scope` | 403 | the key lacks the scope (or is not the master key) |
 | `not_found` | 404 | unknown id |
+| `payload_too_large` | 413 | request body over 64 kB (metadata is capped at 4 KB anyway) |
 | `rate_limited` | 429 | public endpoint throttled |
 | `internal_error` | 500 | gateway bug — report it |
 | `missing_api_key` | `null` | you called an authenticated method on a client built without `apiKey` |
@@ -91,7 +94,17 @@ app.post('/hooks/tron', express.raw({ type: 'application/json' }), (req, res) =>
 })
 ```
 
-`parseWebhook` verifies the HMAC over the raw body, checks the 5-minute tolerance and parses in one step; it throws so a handler cannot forget the check. The lower-level `verifySignature`, `signPayload` and the header-name constants are re-exported from the same module (also available from `tron-pay-gateway/webhooks`). Scheme and retry schedule: [WEBHOOKS.md](WEBHOOKS.md).
+`parseWebhook` verifies the HMAC over the raw body, checks the 5-minute tolerance and parses in one step; it throws so a handler cannot forget the check. `event.data` is the merchant `PaymentIntent` with `payments[]` but without `events[]` or `checkoutUrl`.
+
+Lower-level helpers, re-exported from the same module (also available from `tron-pay-gateway/webhooks`):
+
+| helper | signature | use |
+| --- | --- | --- |
+| `verifySignature({ secret, header, body, toleranceMs?, now? })` | → `boolean` | when you prefer a boolean to an exception |
+| `signPayload(secret, body, timestamp = Date.now())` | → `'t=<ms>,v1=<hex>'` | **test your receiver** without paying: sign a JSON body yourself and POST it with that value in `x-tron-gateway-signature` |
+| `SIGNATURE_HEADER`, `EVENT_HEADER`, `DELIVERY_HEADER` | `'x-tron-gateway-signature'`, `'x-tron-gateway-event'`, `'x-tron-gateway-delivery'` | header names |
+
+Scheme and retry schedule: [WEBHOOKS.md](WEBHOOKS.md).
 
 ## TypeScript
 
@@ -106,7 +119,7 @@ import type { PaymentIntent, WebhookEvent } from 'tron-pay-gateway/client'
 **Recover after a lost create response** — creating is not idempotent, so look before retrying:
 
 ```js
-const { items } = await gw.payments.list({ reference: orderId })
+const { items } = await gw.payments.list({ reference: orderId }) // newest first; references are not unique
 const pi = items[0] ?? await gw.payments.create({ amount, reference: orderId, … })
 ```
 

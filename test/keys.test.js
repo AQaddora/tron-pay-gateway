@@ -179,3 +179,16 @@ test('HTTP: list filters by reference', async () => {
   assert.equal(none.total, 0)
   assert.equal((await call(MASTER, `/api/v1/payments?reference=${'x'.repeat(201)}`)).status, 400)
 })
+
+test('HTTP: list rejects unknown or repeated status values with 400 instead of 500; oversized bodies are 413', async () => {
+  const { call } = await boot()
+  for (const q of ['status=bogus', 'status=paid&status=expired', 'status[a]=b', 'reference=a&reference=b']) {
+    const res = await call(MASTER, `/api/v1/payments?${q}`)
+    assert.equal(res.status, 400, q)
+    assert.equal((await res.json()).error.code, 'validation_error', q)
+  }
+  assert.equal((await call(MASTER, '/api/v1/payments?status=paid')).status, 200)
+  const big = await call(MASTER, '/api/v1/payments', { method: 'POST', body: JSON.stringify({ amount: '1', metadata: { pad: 'x'.repeat(70_000) } }) })
+  assert.equal(big.status, 413)
+  assert.equal((await big.json()).error.code, 'payload_too_large')
+})

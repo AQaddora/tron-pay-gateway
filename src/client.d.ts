@@ -131,12 +131,13 @@ export interface WebhookDelivery {
   deliveredAt: number | null
 }
 
+/** `data` is the intent as it was at the event: with payments[], without events[] or checkoutUrl. */
 export interface WebhookEvent {
   id: string
   object: 'event'
   type: WebhookEventType
   created: string
-  data: Omit<PaymentIntent, 'checkoutUrl'>
+  data: Omit<PaymentIntent, 'checkoutUrl' | 'events'>
 }
 
 export interface ApiKey {
@@ -175,7 +176,7 @@ export interface Health {
 }
 
 export type ErrorCode =
-  | 'validation_error' | 'bad_request' | 'unauthorized' | 'insufficient_scope' | 'not_found' | 'rate_limited' | 'internal_error'
+  | 'validation_error' | 'bad_request' | 'unauthorized' | 'insufficient_scope' | 'not_found' | 'payload_too_large' | 'rate_limited' | 'internal_error'
   | 'missing_api_key' | 'timeout' | 'aborted' | 'network_error' | 'bad_response' | 'bad_signature' | 'http_error' | string
 
 export class GatewayError extends Error {
