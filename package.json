@@ -1,23 +1,32 @@
 {
   "name": "tron-pay-gateway",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Self-hosted, open-source payment gateway for TRON: accept USDT (TRC-20) and TRX with per-order deposit addresses, confirmation tracking, signed webhooks, a hosted checkout and a merchant dashboard.",
   "license": "MIT",
   "type": "module",
   "main": "src/index.js",
   "exports": {
     ".": "./src/index.js",
-    "./webhooks": "./src/webhooks.js",
+    "./client": {
+      "types": "./src/client.d.ts",
+      "default": "./src/client.js"
+    },
+    "./webhooks": {
+      "types": "./src/webhooks.d.ts",
+      "default": "./src/webhooks.js"
+    },
     "./tron": "./src/tron/index.js"
   },
   "bin": {
-    "tron-pay-gateway": "bin/server.js"
+    "tron-pay-gateway": "bin/server.js",
+    "tron-pay-gateway-keys": "bin/apikeys.js"
   },
   "files": [
     "src",
     "bin",
     "public",
     "docs",
+    "llms.txt",
     "README.md",
     "ARCHITECTURE.md",
     "CONTRIBUTING.md",
@@ -43,7 +52,10 @@
     "gateway",
     "crypto",
     "checkout",
-    "webhooks"
+    "webhooks",
+    "sdk",
+    "mcp",
+    "llms.txt"
   ],
   "repository": {
     "type": "git",
