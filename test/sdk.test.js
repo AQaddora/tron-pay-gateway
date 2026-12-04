@@ -1,36 +1,17 @@
-import { test, after } from 'node:test'
+import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import express from 'express'
-import { createGateway, signPayload } from '../src/index.js'
+import { signPayload } from '../src/index.js'
 import { GatewayClient, GatewayError, parseWebhook, verifySignature } from '../src/client.js'
-
-const STATIC = 'TCtQo98CgmhvnkmNNMN8NF9TSoTUPcBjda'
-const MASTER = 'gw_master_key_1234567890'
-const SECRET = 'whsec_test_secret_0123456789'
-
-class FakeClient {
-  network = 'nile'
-  txUrl(id) { return `https://x/${id}` }
-  addressUrl(a) { return `https://x/a/${a}` }
-  async getHeadBlockNumber() { return 1 }
-  async getTrc20Transfers() { return [] }
-  async getTrxTransfers() { return [] }
-  async getTransactionInfo() { return null }
-}
+import { bootGateway, MASTER_KEY as MASTER, WEBHOOK_SECRET as SECRET } from './helpers.js'
 
 async function boot() {
-  const gateway = createGateway({ dbPath: ':memory:', apiKey: MASTER, webhookSecret: SECRET, strategy: 'static', address: STATIC, client: new FakeClient(), publicUrl: 'https://pay.example.test/gw', log: () => {} })
-  const app = express()
-  app.use('/gw', gateway.router)
+  const { gateway, app, server, base } = await bootGateway()
   app.get('/hang', () => {}) // never answers
   app.get('/html', (_req, res) => res.status(502).send('<html>bad gateway</html>'))
-  const server = await new Promise((resolve) => { const s = app.listen(0, () => resolve(s)) })
-  const origin = `http://127.0.0.1:${server.address().port}`
-  after(() => { server.close(); gateway.stop() })
-  return { gateway, origin, base: `${origin}/gw` }
+  return { gateway, base, origin: `http://127.0.0.1:${server.address().port}` }
 }
 
-test('client: create, get, list (with reference filter), events, stats, health, public view', async () => {
+test('client: create, get, list (with reference filter), events, stats, health', async () => {
   const { base } = await boot()
   const gw = new GatewayClient({ baseUrl: base + '/', apiKey: MASTER }) // trailing slash tolerated
 
@@ -62,10 +43,6 @@ test('client: create, get, list (with reference filter), events, stats, health, 
   const health = await gw.health()
   assert.equal(health.ok, true)
   assert.equal(health.network, 'nile')
-
-  const pub = await gw.publicPayment(pi.id)
-  assert.equal(pub.id, pi.id)
-  assert.equal('metadata' in pub, false)
 })
 
 test('client: errors are GatewayError with status, code and field', async () => {

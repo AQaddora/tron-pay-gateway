@@ -2,7 +2,9 @@
 // webhooks and the checkout page all agree on the shape.
 import { fromUnits } from './tron/amount.js'
 
-const ms = (t) => (t === null || t === undefined ? null : new Date(t).toISOString())
+/** Epoch ms → ISO 8601, null-safe. */
+export const iso = (t) => (t === null || t === undefined ? null : new Date(t).toISOString())
+const ms = iso
 
 /** Full merchant-facing view (requires API key). */
 export function intentToJSON(intent, { client, payments = [], events } = {}) {

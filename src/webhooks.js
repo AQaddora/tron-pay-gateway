@@ -30,7 +30,7 @@ export function signPayload(secret, body, timestamp = Date.now()) {
  * Verify a webhook. `body` must be the raw request body string (not re-serialised JSON).
  * @returns {boolean}
  */
-export function verifySignature({ secret, header, body, toleranceMs = 5 * 60_000, now = Date.now() }) {
+export function verifySignature({ secret, header, body, toleranceMs = 5 * 60_000, now = Date.now() } = {}) {
   if (typeof header !== 'string' || typeof body !== 'string' || !secret) return false
   const parts = Object.fromEntries(header.split(',').map((kv) => kv.split('=')))
   const t = Number(parts.t)

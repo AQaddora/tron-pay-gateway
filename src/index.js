@@ -16,8 +16,8 @@ export { toUnits, fromUnits } from './tron/amount.js'
 export { isValidAddress } from './tron/address.js'
 export { deriveAddress, accountXpubFromSeed } from './tron/hd.js'
 export { rateLimit } from './http.js'
-export { INTENT_ID_RE, WEBHOOK_ID_RE } from './ids.js'
-export { SCOPES, API_KEY_RE } from './keys.js'
+export { INTENT_ID_RE, WEBHOOK_ID_RE, API_KEY_RE, INTENT_STATUSES } from './ids.js'
+export { SCOPES } from './keys.js'
 export { intentToJSON, intentToPublicJSON, eventToJSON } from './serialize.js'
 
 const MIN_SECRET_LEN = 16

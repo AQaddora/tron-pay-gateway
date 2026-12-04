@@ -206,6 +206,7 @@ npm run test:live        # read-only replay against the Nile testnet (needs inte
 npm run test:coverage
 npm run dev              # standalone server with --watch
 npm run llms             # regenerate llms.txt after adding a doc to src/docs.js
+npm run typecheck        # the hand-written .d.ts against a TypeScript consumer fixture (fetches tsc via npx)
 (cd mcp && npm test)     # MCP server suite
 ```
 

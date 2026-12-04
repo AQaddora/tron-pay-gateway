@@ -5,7 +5,7 @@
 // (see README.md) or import createStore() in a test.
 import express from 'express'
 import { randomUUID } from 'node:crypto'
-import { GatewayClient, GatewayError, parseWebhook } from 'tron-pay-gateway/client'
+import { GatewayClient, GatewayError, parseWebhook, API_KEY_RE } from 'tron-pay-gateway/client'
 
 export const PRODUCTS = [
   { id: 'hat', name: 'Wool hat', priceUsdt: '25' },
@@ -17,11 +17,13 @@ export const PRODUCTS = [
  * @param {string} o.gatewayUrl      where the gateway is mounted, e.g. https://api.example.com/pay
  * @param {string} o.apiKey          a scoped key: payments:create + payments:read
  * @param {string} o.webhookSecret   GATEWAY_WEBHOOK_SECRET of that gateway
- * @param {string} o.siteOrigin      this store's public origin (success URL + webhook URL are built from it)
+ * @param {string|(() => string)} o.siteOrigin  this store's public origin (success URL + webhook URL are built from it)
  * @param {string} [o.expectNetwork] refuse to serve if the gateway is on another network
  * @param {typeof fetch} [o.fetch]
  */
 export async function createStore({ gatewayUrl, apiKey, webhookSecret, siteOrigin, expectNetwork, fetch: fetchImpl }) {
+  if (!API_KEY_RE.test(apiKey || '')) throw new Error('apiKey must be a scoped key (gwk_…); a store never holds the master key')
+  const origin = typeof siteOrigin === 'function' ? siteOrigin : () => siteOrigin
   const gw = new GatewayClient({ baseUrl: gatewayUrl, apiKey, fetch: fetchImpl })
   const health = await gw.health()
   if (expectNetwork && health.network !== expectNetwork) throw new Error(`gateway is on ${health.network}, expected ${expectNetwork}`)
@@ -44,9 +46,9 @@ export async function createStore({ gatewayUrl, apiKey, webhookSecret, siteOrigi
         reference: orderId,
         description: product.name,
         metadata: { productId: product.id },
-        successUrl: `${siteOrigin}/thanks?order=${orderId}`,
-        cancelUrl: `${siteOrigin}/`,
-        webhookUrl: `${siteOrigin}/hooks/tron`,
+        successUrl: `${origin()}/thanks?order=${orderId}`,
+        cancelUrl: `${origin()}/`,
+        webhookUrl: `${origin()}/hooks/tron`,
       })
       orders.set(orderId, { orderId, productId: product.id, intentId: pi.id, paidAt: null })
       res.status(201).json({ orderId, checkoutUrl: pi.checkoutUrl, amount: pi.expectedAmount, asset: pi.asset })

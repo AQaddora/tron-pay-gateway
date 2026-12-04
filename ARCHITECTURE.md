@@ -140,7 +140,7 @@ gateway/
 | D15 | Pre-solidity transfers are re-read and dropped on reorg/failure; `paid` is final | trust the unconfirmed feed; un-pay orders | §3 |
 | D16 | TRX memo = intent id matches ahead of amount | ignore memo | §3 |
 | D17 | Append-only `intent_events` audit trail, exposed on the merchant API | logs only | §4 |
-| D18 | Scoped API keys minted from the master key, hashed at rest, key management master-only | one key for everything; keys with `keys:manage` | §5.2 |
+| D18 | Scoped API keys minted from the master key, hashed at rest, key management master-only; minted both by CLI (operator on the host, nothing on the wire) and by API (tooling that already holds the master key); consumers refuse non-`gwk_` keys | one key for everything; keys with `keys:manage`; a single minting path | §5.2 |
 | D19 | Typed HTTP client `tron-pay-gateway/client` + stdio MCP server in `mcp/` (separate package, own deps); webhook target pinned by the operator | clients in several languages; MCP inside the core package; model-chosen webhook URLs | §2 |
 | D20 | The gateway serves its own docs: `/llms.txt`, `/docs/*.md`, `/docs/llms-full.txt`, rendered from one list (`src/docs.js`) | docs only on GitHub (the monorepo is private) | §2 |
 

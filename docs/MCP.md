@@ -20,11 +20,9 @@ A small [Model Context Protocol](https://modelcontextprotocol.io) server (stdio)
 | `GATEWAY_URL` | yes | absolute URL of the gateway mount, e.g. `https://api.aqaddoura.com/pay` |
 | `GATEWAY_API_KEY` or `GATEWAY_API_KEY_FILE` | one of them | a **scoped** key (`payments:create`, `payments:read`), inline or in a 0600 file — prefer the file so the key never sits in a config JSON or shell history |
 | `GATEWAY_WEBHOOK_URL` | no | if set, every intent created through MCP gets this webhook URL |
-| `GATEWAY_SUCCESS_URL`, `GATEWAY_CANCEL_URL` | no | defaults when the model does not pass them; `{id}` is replaced by the gateway |
 | `GATEWAY_EXPECT_NETWORK` | no | `mainnet` \| `nile` \| `shasta`; the server refuses to start if `/health` disagrees |
-| `GATEWAY_TIMEOUT_MS` | no | per-request timeout (default 15000) |
 
-The server never prints the key. Logs go to stderr; stdout is the protocol channel.
+The key **must** be a scoped key (`gwk_…`): the server refuses anything else at startup, so pasting the gateway's own `GATEWAY_API_KEY` (the master key) into an MCP config fails loudly instead of handing the model everything. The server never prints the key. Logs go to stderr; stdout is the protocol channel.
 
 ## Install
 
@@ -94,4 +92,4 @@ cd mcp
 npm test          # boots an in-memory gateway, spawns the server over stdio, exercises every tool with a scoped key
 ```
 
-The server is ~150 lines (`src/server.js`) on top of `@modelcontextprotocol/sdk` and `tron-pay-gateway/client`.
+The server is ~130 lines (`src/server.js`) on top of `@modelcontextprotocol/sdk` and `tron-pay-gateway/client`.

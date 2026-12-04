@@ -2,32 +2,19 @@
 // that only do a subset of the merchant API — e.g. "create and read payments"
 // for a store backend or an AI agent, never redeliver webhooks or mint more
 // keys. Only a SHA-256 hash of each key is stored; the plaintext is shown once.
-import { createHash, randomBytes } from 'node:crypto'
-import { newId } from './ids.js'
+import { createHash } from 'node:crypto'
+import { newId, API_KEY_LEN, API_KEY_RE, KEY_ID_RE } from './ids.js'
 import { ValidationError } from './intents.js'
+
+export { API_KEY_RE, KEY_ID_RE }
 
 /** Scopes a minted key can hold. Key management itself is reserved for the master key. */
 export const SCOPES = ['payments:create', 'payments:read', 'webhooks:read', 'webhooks:redeliver', 'stats:read']
 
-const KEY_PREFIX = 'gwk_'
-const KEY_ALPHABET = '0123456789abcdefghijklmnopqrstuvwxyz'
-const KEY_LEN = 40 // base36 ≈ 206 bits
 const PREFIX_SHOWN = 12 // "gwk_" + 8 chars: enough to tell keys apart in a list, useless to an attacker
 const MAX_NAME_LEN = 100
 
-export const API_KEY_RE = new RegExp(`^${KEY_PREFIX}[${KEY_ALPHABET}]{${KEY_LEN}}$`)
-export const KEY_ID_RE = /^ak_[0-9a-z]{16}$/
-
-export function hashKey(secret) {
-  return createHash('sha256').update(String(secret)).digest('hex')
-}
-
-function newSecret() {
-  const bytes = randomBytes(KEY_LEN)
-  let out = KEY_PREFIX
-  for (let i = 0; i < KEY_LEN; i++) out += KEY_ALPHABET[bytes[i] % KEY_ALPHABET.length]
-  return out
-}
+const hashKey = (secret) => createHash('sha256').update(String(secret)).digest('hex')
 
 export function validateScopes(scopes) {
   if (!Array.isArray(scopes) || scopes.length === 0) throw new ValidationError('scopes must be a non-empty array', 'scopes')
@@ -52,7 +39,7 @@ export function createKeyService({ store, now = Date.now }) {
         throw new ValidationError(`name must be a string of 1 to ${MAX_NAME_LEN} characters`, 'name')
       }
       const clean = validateScopes(scopes)
-      const key = newSecret()
+      const key = newId('gwk', API_KEY_LEN)
       const row = store.insertApiKey({ id: newId('ak'), name: name.trim(), prefix: key.slice(0, PREFIX_SHOWN), hash: hashKey(key), scopes: clean, createdAt: now() })
       return { ...row, key }
     },

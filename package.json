@@ -19,7 +19,7 @@
   },
   "bin": {
     "tron-pay-gateway": "bin/server.js",
-    "tron-pay-gateway-keys": "bin/apikeys.js"
+    "tron-pay-gateway-apikeys": "bin/apikeys.js"
   },
   "files": [
     "src",
@@ -42,7 +42,8 @@
     "test": "node --test \"test/*.test.js\"",
     "test:live": "TRON_LIVE=1 node --test test/live.nile.test.js",
     "test:coverage": "node --test --experimental-test-coverage \"test/*.test.js\"",
-    "llms": "node scripts/build-llms.js"
+    "llms": "node scripts/build-llms.js",
+    "typecheck": "npx -y -p typescript@5 tsc -p test/types/tsconfig.json"
   },
   "keywords": [
     "tron",

@@ -4,7 +4,8 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdtempSync } from 'node:fs'
 import path from 'node:path'
 import { openStore } from '../src/store.js'
-import { createKeyService, API_KEY_RE } from '../src/keys.js'
+import { createKeyService } from '../src/keys.js'
+import { API_KEY_RE } from '../src/ids.js'
 
 const BIN = new URL('../bin/apikeys.js', import.meta.url).pathname
 const dbPath = path.join(mkdtempSync('/tmp/gw-keys-'), 'gateway.db')
@@ -38,8 +39,8 @@ test('apikeys CLI: create prints the key once, list hides it, revoke disables it
   assert.equal(bad.status, 1)
   assert.match(bad.stderr, /unknown scope/)
   const dangling = run('create', '--name', '--scopes', 'payments:read')
-  assert.equal(dangling.status, 1)
-  assert.match(dangling.stderr, /name must be/)
+  assert.equal(dangling.status, 1, 'a flag used as a value is rejected')
+  assert.match(dangling.stderr, /error/)
   assert.equal(run().status, 0)
   assert.match(execFileSync(process.execPath, [BIN], { encoding: 'utf8' }), /usage/)
 })

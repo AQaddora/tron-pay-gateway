@@ -12,7 +12,7 @@ const gw = new GatewayClient({
 })
 ```
 
-`baseUrl` is the gateway's mount URL — `http://localhost:3100` for a standalone server, `https://host/pay` when mounted under a prefix. The client only ever reads `apiKey`; loading it from a file or a secret manager is your process's job (one line: `apiKey: fs.readFileSync(process.env.GATEWAY_API_KEY_FILE, 'utf8').trim()`). `checkoutUrl` values in responses are built by the gateway from its own `GATEWAY_PUBLIC_URL`, not from your `baseUrl`.
+`baseUrl` is the gateway's mount URL — `http://localhost:3100` for a standalone server, `https://host/pay` when mounted under a prefix. The client only ever reads `apiKey`; loading it from a file or a secret manager is your process's job (one line: `apiKey: fs.readFileSync(process.env.GATEWAY_API_KEY_FILE, 'utf8').trim()`). Pass a **scoped** key; `API_KEY_RE` (exported) tells a scoped key from anything else, so a backend can refuse a master key at boot the way the sample store does.
 
 ## Methods
 
@@ -31,9 +31,9 @@ const gw = new GatewayClient({
 | `gw.keys.revoke(id)` | `DELETE /api/v1/keys/:id` | master only | `ApiKey` |
 | `gw.stats()` | `GET /api/v1/stats` | `stats:read` | `Stats` |
 | `gw.health()` | `GET /health` | none | `{ ok, network, strategy, requiredConfirmations, watcher }` |
-| `gw.publicPayment(id)` | `GET /api/v1/public/payments/:id` | none | the checkout page's view |
-| `gw.checkoutUrl(id)` | – | – | `<baseUrl>/pay/<id>` |
 | `gw.request(method, path, { body?, auth? })` | anything | – | parsed JSON |
+
+Use the `checkoutUrl` the gateway returns on every intent; it is built from the gateway's own `GATEWAY_PUBLIC_URL`, which can differ from your `baseUrl`.
 
 `create()` input is exactly the API body (see [API.md](API.md#post-apiv1payments--create)): `amount` (string or number), `asset`, `reference`, `description`, `metadata`, `webhookUrl`, `successUrl`, `cancelUrl`, `expiresInMinutes`. `"{id}"` inside `reference`, `successUrl` and `cancelUrl` is replaced with the new intent id by the gateway.
 
@@ -78,21 +78,11 @@ Branch on `code`, never on `message`.
 ## Webhooks
 
 ```js
-import express from 'express'
-import { parseWebhook, GatewayError } from 'tron-pay-gateway/client'
-
-app.post('/hooks/tron', express.raw({ type: 'application/json' }), (req, res) => {
-  let event
-  try {
-    event = parseWebhook({ secret: process.env.GATEWAY_WEBHOOK_SECRET, header: req.get('x-tron-gateway-signature'), body: req.body.toString() })
-  } catch (err) {
-    if (err instanceof GatewayError && err.code === 'bad_signature') return res.sendStatus(400)
-    throw err
-  }
-  // event: { id, object: 'event', type: 'payment.paid' | …, created, data: PaymentIntent }
-  res.sendStatus(200)
-})
+import { parseWebhook } from 'tron-pay-gateway/client'
+const event = parseWebhook({ secret, header: req.get('x-tron-gateway-signature'), body: rawBody }) // throws GatewayError('bad_signature')
 ```
+
+The complete Express handler (raw body, dedupe, re-fetch, when to answer non-2xx) is in [WEBHOOKS.md](WEBHOOKS.md#node) and [AGENTS.md](AGENTS.md#4-the-flow-end-to-end); do not improvise a third one.
 
 `parseWebhook` verifies the HMAC over the raw body, checks the 5-minute tolerance and parses in one step; it throws so a handler cannot forget the check. `event.data` is the merchant `PaymentIntent` with `payments[]` but without `events[]` or `checkoutUrl`.
 
@@ -108,7 +98,7 @@ Scheme and retry schedule: [WEBHOOKS.md](WEBHOOKS.md).
 
 ## TypeScript
 
-Types ship with the package (`src/client.d.ts`): `PaymentIntent`, `PublicPaymentIntent`, `Payment`, `IntentEvent`, `CreatePaymentInput`, `ListPaymentsParams`, `Page<T>`, `WebhookDelivery`, `WebhookEvent`, `ApiKey`, `CreatedApiKey`, `Stats`, `Health`, `Scope`, `IntentStatus`, `GatewayClientOptions`, `WaitForOptions`, `ErrorCode`.
+Types ship with the package (`src/client.d.ts`, checked against a consumer fixture by `npm run typecheck`): `PaymentIntent`, `PublicPaymentIntent`, `Payment`, `IntentEvent`, `CreatePaymentInput`, `ListPaymentsParams`, `Page<T>`, `WebhookDelivery`, `WebhookEvent`, `ApiKey`, `CreatedApiKey`, `Stats`, `Health`, `Scope`, `IntentStatus`, `GatewayClientOptions`, `WaitForOptions`, `ErrorCode`.
 
 ```ts
 import type { PaymentIntent, WebhookEvent } from 'tron-pay-gateway/client'

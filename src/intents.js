@@ -8,7 +8,7 @@
 //             memo field, so each open order is given a unique amount (the
 //             requested amount plus a tiny tag in the last 4 decimals) and the
 //             customer must pay exactly that.
-import { newId } from './ids.js'
+import { newId, INTENT_STATUSES } from './ids.js'
 import { toUnits, assertAsset } from './tron/amount.js'
 import { isValidAddress } from './tron/address.js'
 import { createAddressDeriver, isValidXpub } from './tron/hd.js'
@@ -23,7 +23,7 @@ export class ValidationError extends Error {
 }
 
 export const STRATEGIES = ['hd', 'static']
-export const INTENT_STATUSES = ['pending', 'confirming', 'paid', 'underpaid', 'expired']
+export { INTENT_STATUSES }
 /** Literal token merchants may embed in reference/successUrl/cancelUrl; replaced with the new intent id. */
 export const ID_TOKEN = '{id}'
 const MAX_TAG_UNITS = 9_999n // tag lives in the last four decimals: up to 0.009999

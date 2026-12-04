@@ -12,7 +12,7 @@ import { intentToJSON, intentToPublicJSON, eventToJSON } from './serialize.js'
 import { fromUnits } from './tron/amount.js'
 import { INTENT_ID_RE, WEBHOOK_ID_RE } from './ids.js'
 import { KEY_ID_RE } from './keys.js'
-import { DOCS, PACKAGE_ROOT, renderLlmsTxt, renderLlmsFull, renderDoc } from './docs.js'
+import { DOCS, PACKAGE_ROOT, isServed, renderLlmsTxt, renderLlmsFull } from './docs.js'
 
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public')
 const QR_CACHE_MAX = 500
@@ -157,11 +157,11 @@ export function createRouter({ store, client, intents, webhooks, watcher, keys, 
   // Without a configured publicUrl the base comes from the request's Host header, so never let a shared cache keep that copy.
   router.get('/llms.txt', (req, res) => sendText(res, 'text/plain', renderLlmsTxt(publicUrl || `${req.protocol}://${req.get('host')}${req.baseUrl}`, { layout: 'served' }), 'no-store'))
   router.get('/docs/llms-full.txt', (_req, res) => sendText(res, 'text/plain', renderLlmsFull()))
-  const docFiles = new Map(DOCS.map((d) => [path.basename(d.file), d.file]))
+  const docFiles = new Map(DOCS.filter((d) => isServed(d.file)).map((d) => [path.basename(d.file), d.file]))
   router.get('/docs/:name', (req, res, next) => {
     const file = docFiles.get(req.params.name)
     if (!file) return next()
-    sendText(res, 'text/markdown', renderDoc(file))
+    sendText(res, 'text/markdown', readFileSync(path.join(PACKAGE_ROOT, file), 'utf8'))
   })
   router.use('/docs/images', serveStatic(path.join(PACKAGE_ROOT, 'docs', 'images'), { index: false, maxAge: '1d' }))
 

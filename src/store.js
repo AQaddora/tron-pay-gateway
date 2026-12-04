@@ -5,6 +5,7 @@
 import Database from 'better-sqlite3'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { iso } from './serialize.js'
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS intents (
@@ -198,8 +199,6 @@ function rowToEvent(r) {
 }
 
 const jsonWithBigInt = (v) => JSON.stringify(v ?? {}, (_k, x) => (typeof x === 'bigint' ? x.toString() : x))
-
-const iso = (t) => (t === null || t === undefined ? null : new Date(t).toISOString())
 
 function rowToApiKey(r) {
   if (!r) return null

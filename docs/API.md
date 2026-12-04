@@ -14,18 +14,9 @@ or `X-Api-Key: <key>`. Missing/invalid/revoked → `401 { "error": { "code": "un
 Two kinds of key work here:
 
 - the **master key** (`GATEWAY_API_KEY` from the environment) — everything, including key management;
-- a **scoped key** (`gwk_…`, minted from the master key) — only the endpoints its scopes cover; anything else → `403 { "error": { "code": "insufficient_scope", "message": "this endpoint requires scope payments:read" } }`.
+- a **scoped key** (`gwk_…`, minted from the master key) — only the endpoints its scopes cover; anything else → `403 { "error": { "code": "insufficient_scope", "message": "this endpoint requires scope payments:read" } }`. Each endpoint below names its scope; the scope → endpoint table, minting, storage and rotation live in [KEYS.md](KEYS.md).
 
-| scope | endpoints |
-| --- | --- |
-| `payments:create` | `POST /api/v1/payments` |
-| `payments:read` | `GET /api/v1/payments`, `GET /api/v1/payments/:id`, `GET /api/v1/payments/:id/events` |
-| `webhooks:read` | `GET /api/v1/webhooks`, `GET /api/v1/payments/:id/webhooks` |
-| `webhooks:redeliver` | `POST /api/v1/webhooks/:id/redeliver` |
-| `stats:read` | `GET /api/v1/stats` |
-| *(master only)* | `/api/v1/keys` |
-
-How to mint, store and rotate keys: [KEYS.md](KEYS.md). A typed client for all of this: [SDK.md](SDK.md).
+A typed client for all of this: [SDK.md](SDK.md).
 
 ## Errors
 
@@ -82,7 +73,7 @@ Live orders win over expired ones in the grace window. Once a transfer is credit
 
 ## Endpoints
 
-### `POST /api/v1/payments` — create
+### `POST /api/v1/payments` — create (scope `payments:create`)
 
 ```json
 {
@@ -101,20 +92,20 @@ Live orders win over expired ones in the grace window. Once a transfer is credit
 
 Returns `201 PaymentIntent`. Validation runs before any address index or amount tag is consumed.
 
-### `GET /api/v1/payments?status=&reference=&limit=50&offset=0` — list
+### `GET /api/v1/payments?status=&reference=&limit=50&offset=0` — list (scope `payments:read`)
 → `{ items: PaymentIntent[], total, limit, offset }` newest first. `reference` is an exact match on the value you passed at creation (after `{id}` substitution) — the way to find your order again when a create response was lost. `limit` 1 … 200.
 
-### `GET /api/v1/payments/:id` — fetch (includes `payments[]` and `events[]`)
+### `GET /api/v1/payments/:id` — fetch (scope `payments:read`; includes `payments[]` and `events[]`)
 
-### `GET /api/v1/payments/:id/events` — audit trail for one intent
+### `GET /api/v1/payments/:id/events` — audit trail for one intent (scope `payments:read`)
 → `{ items: Event[] }`
 
-### `GET /api/v1/payments/:id/webhooks` — deliveries for one intent
+### `GET /api/v1/payments/:id/webhooks` — deliveries for one intent (scope `webhooks:read`)
 → `{ items: WebhookDelivery[] }` with `{ id, intentId, event, url, payload, status, attempts, nextAttemptAt, lastStatus, lastError, createdAt, deliveredAt }`
 
-### `GET /api/v1/webhooks?limit=100` — recent deliveries across all intents
+### `GET /api/v1/webhooks?limit=100` — recent deliveries across all intents (scope `webhooks:read`)
 
-### `POST /api/v1/webhooks/:id/redeliver` — queue a delivery again (status → `pending`)
+### `POST /api/v1/webhooks/:id/redeliver` — queue a delivery again (scope `webhooks:redeliver`; status → `pending`)
 
 ### Keys (master key only)
 
@@ -130,7 +121,7 @@ Returns `201 PaymentIntent`. Validation runs before any address index or amount 
 #### `DELETE /api/v1/keys/:id` — revoke
 → the key with `revokedAt` set. Immediate; requests with that key get `401` from then on.
 
-### `GET /api/v1/stats` — dashboard numbers
+### `GET /api/v1/stats` — dashboard numbers (scope `stats:read`)
 ```json
 { "total": 4, "byStatus": { "pending": 3, "paid": 1 }, "paidVolume": { "USDT": "1", "TRX": "0" },
   "paid24h": { "count": 1, "USDT": "1", "TRX": "0" },
@@ -150,7 +141,7 @@ Returns `201 PaymentIntent`. Validation runs before any address index or amount 
 
 - `GET /llms.txt` — index of this documentation for agents ([llmstxt.org](https://llmstxt.org)); every link is absolute under the gateway's public URL
 - `GET /docs/llms-full.txt` — all docs in one file
-- `GET /docs/<name>.md` — `AGENTS.md`, `API.md`, `SDK.md`, `MCP.md`, `KEYS.md`, `WEBHOOKS.md`, `DEPLOY.md`, `INTEGRATION.md`, `README.md`, `ARCHITECTURE.md`, `SECURITY.md` as `text/markdown`
+- `GET /docs/<name>.md` — `AGENTS.md`, `API.md`, `SDK.md`, `MCP.md`, `KEYS.md`, `WEBHOOKS.md`, `DEPLOY.md`, `INTEGRATION.md` as `text/markdown` (README, ARCHITECTURE and SECURITY are linked to the public repository)
 
 ## Polling vs webhooks
 

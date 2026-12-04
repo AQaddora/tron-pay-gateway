@@ -28,6 +28,8 @@ Recommended sets:
 
 ## Minting a key
 
+Two paths exist on purpose: the **CLI** for the operator on the gateway host (the master key never goes on the wire), the **API** for operator tooling that already holds the master key (the dashboard, a provisioning script via `gw.keys.*`). Stores and agents use neither — they receive a key.
+
 ### On the gateway host (no master key on the wire)
 
 ```bash
@@ -60,7 +62,7 @@ Or with the SDK: `gw.keys.create({ name, scopes })`, `gw.keys.list()`, `gw.keys.
 Authorization: Bearer gwk_…
 ```
 
-(`X-Api-Key: gwk_…` also works.) Nothing else changes: scoped and master keys hit the same endpoints.
+(`X-Api-Key: gwk_…` also works.) Nothing else changes: scoped and master keys hit the same endpoints. Consumers should refuse anything that is not shaped like a scoped key — the MCP server and the sample store check `API_KEY_RE` (`/^gwk_[0-9a-z]{40}$/`, exported by `tron-pay-gateway/client`) at startup, so a master key pasted into the wrong `.env` fails loudly.
 
 ## Handing a key to an agent
 

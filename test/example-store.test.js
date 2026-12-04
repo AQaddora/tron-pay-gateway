@@ -1,37 +1,16 @@
-import { test, after } from 'node:test'
+import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import express from 'express'
-import { createGateway, signPayload } from '../src/index.js'
+import { signPayload } from '../src/index.js'
 import { createStore, PRODUCTS } from '../examples/sample-store/store.js'
-
-const STATIC = 'TCtQo98CgmhvnkmNNMN8NF9TSoTUPcBjda'
-const SECRET = 'whsec_sample_store_0123456789'
-class FakeClient {
-  network = 'nile'
-  txUrl(id) { return `https://x/${id}` }
-  addressUrl(a) { return `https://x/a/${a}` }
-  async getHeadBlockNumber() { return 1 }
-  async getTrc20Transfers() { return [] }
-  async getTrxTransfers() { return [] }
-  async getTransactionInfo() { return null }
-}
-
-const listen = (app) => new Promise((resolve) => { const s = app.listen(0, () => resolve(s)) })
+import { bootGateway, listen, WEBHOOK_SECRET as SECRET } from './helpers.js'
 
 async function boot() {
-  const gateway = createGateway({ dbPath: ':memory:', apiKey: 'm'.repeat(24), webhookSecret: SECRET, strategy: 'static', address: STATIC, client: new FakeClient(), publicUrl: 'https://pay.example.test', log: () => {} })
-  const gwApp = express()
-  gwApp.use('/', gateway.router)
-  const gwServer = await listen(gwApp)
-  const gatewayUrl = `http://127.0.0.1:${gwServer.address().port}`
+  const { gateway, base: gatewayUrl } = await bootGateway({ mount: '/', publicUrl: 'https://pay.example.test' })
   const key = gateway.keys.create({ name: 'sample-store', scopes: ['payments:create', 'payments:read'] }).key
-
-  const storeServer = await listen(express())
-  const siteOrigin = `http://127.0.0.1:${storeServer.address().port}`
-  storeServer.close()
-  const store = await createStore({ gatewayUrl, apiKey: key, webhookSecret: SECRET, siteOrigin, expectNetwork: 'nile' })
-  const site = await new Promise((resolve) => { const s = store.app.listen(new URL(siteOrigin).port, () => resolve(s)) })
-  after(() => { gwServer.close(); site.close(); gateway.stop() })
+  let siteOrigin
+  const store = await createStore({ gatewayUrl, apiKey: key, webhookSecret: SECRET, siteOrigin: () => siteOrigin, expectNetwork: 'nile' })
+  const site = await listen(store.app)
+  siteOrigin = `http://127.0.0.1:${site.address().port}`
   return { gateway, store, siteOrigin, gatewayUrl }
 }
 
@@ -93,7 +72,9 @@ test('sample store: webhook is verified on raw bytes, deduped, and fulfils only 
   assert.equal(receipt.status, 'paid')
 })
 
-test('sample store: refuses to start on the wrong network', async () => {
-  const { gatewayUrl } = await boot()
-  await assert.rejects(createStore({ gatewayUrl, apiKey: 'x', webhookSecret: SECRET, siteOrigin: 'http://s.test', expectNetwork: 'mainnet' }), /gateway is on nile/)
+test('sample store: refuses the master key and the wrong network', async () => {
+  const { gatewayUrl, gateway } = await boot()
+  await assert.rejects(createStore({ gatewayUrl, apiKey: 'm'.repeat(24), webhookSecret: SECRET, siteOrigin: 'http://s.test' }), /scoped key/)
+  const key = gateway.keys.create({ name: 'x', scopes: ['payments:read'] }).key
+  await assert.rejects(createStore({ gatewayUrl, apiKey: key, webhookSecret: SECRET, siteOrigin: 'http://s.test', expectNetwork: 'mainnet' }), /gateway is on nile/)
 })

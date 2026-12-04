@@ -33,7 +33,7 @@ Layout: `test/<module>.test.js` mirrors `src/` (http, intents, watcher, webhooks
 ## Making a change
 
 1. Branch from `main`.
-2. Write the test, make it pass, keep the diff focused. Update `docs/API.md` / `docs/WEBHOOKS.md` / `.env.example` in the same PR when the wire format or configuration changes; `docs/SDK.md` + `src/client.d.ts` when the client changes; `docs/MCP.md` when a tool changes. A new doc goes into `src/docs.js` (then `npm run llms`) so `llms.txt` lists it.
+2. Write the test, make it pass, keep the diff focused. Update `docs/API.md` / `docs/WEBHOOKS.md` / `.env.example` in the same PR when the wire format or configuration changes; `docs/SDK.md` + `src/client.d.ts` (and `npm run typecheck`) when the client changes; `docs/MCP.md` when a tool changes. A new doc goes into `src/docs.js` (then `npm run llms`) so `llms.txt` lists it.
 3. Run `npm test` in `gateway/` **and** `npm test` in `../server` (the first live store integrates the package by path and will catch API breaks).
 4. Open a pull request against `main`. Title: what changed, in the imperative. Body: what, how you verified it, what is left. CI (`.github/workflows/gateway-ci.yml`) must be green.
 5. Commits in English, present tense, scoped (`watcher: …`, `docs: …`).

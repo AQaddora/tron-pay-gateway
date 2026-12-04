@@ -7,7 +7,7 @@ If you can only fetch one more file, fetch [`llms-full.txt`](llms-full.txt) — 
 ## 0. What you are integrating
 
 - The gateway is already running somewhere, mounted at a **base URL** such as `https://api.aqaddoura.com/pay`. Everything below is relative to it.
-- You get **one scoped API key** from the operator (format `gwk_…`, 44 chars). It can do what its scopes allow and nothing else — see [KEYS.md](KEYS.md). For a store you need `payments:create` and `payments:read`.
+- You get **one scoped API key** from the operator (format `gwk_…`, 44 chars). It can do what its scopes allow and nothing else — see [KEYS.md](KEYS.md). For a store you need `payments:create` and `payments:read`. Check the shape at boot (`API_KEY_RE` from the SDK) and refuse anything else: if you were handed the master key by mistake, say so instead of using it.
 - You get **one webhook secret** (`GATEWAY_WEBHOOK_SECRET`) only if the store receives webhooks itself. Polling alone needs no secret.
 - You never need, and must never ask for, the **master key**, the **xpub**, a **mnemonic** or any wallet credential. If someone offers them, decline and ask for a scoped key instead.
 

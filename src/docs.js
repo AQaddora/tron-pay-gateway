@@ -10,6 +10,8 @@ export const PACKAGE_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url
 /** Raw-file base of the public repository (the monorepo is private). */
 export const PUBLIC_REPO_RAW = 'https://raw.githubusercontent.com/AQaddora/tron-pay-gateway/main'
 export const PUBLIC_REPO_BLOB = 'https://github.com/AQaddora/tron-pay-gateway/blob/main'
+/** Only docs/*.md are served by the router; root-level files (README, ARCHITECTURE, SECURITY) link to the public repo. */
+export const isServed = (file) => file.startsWith('docs/')
 
 /** @type {{ section: string, title: string, file: string, summary: string }[]} ordered as an agent should read them */
 export const DOCS = [
@@ -28,17 +30,14 @@ export const DOCS = [
 
 const SUMMARY = 'Self-hosted, open-source (MIT) payment gateway for TRON: accept USDT (TRC-20) and TRX with a deposit address or unique amount per order, confirmation tracking, signed webhooks, a hosted checkout and a merchant dashboard. Receive-only: no private key on the server. Integrate over HTTP, the JS/TS SDK (tron-pay-gateway/client) or the MCP server; keys are scoped so an agent or a store backend only ever holds what it needs.'
 
-/** URL path of a doc as the router serves it: everything lives under docs/, root files included. */
-export const servedPath = (file) => (file.startsWith('docs/') ? file : `docs/${file}`)
-
 /**
- * Render llms.txt (https://llmstxt.org) with every link absolute under `base`.
- * `layout: 'served'` → links as the router exposes them (<mount>/docs/<name>);
- * `layout: 'repo'`   → links as the files sit in the repository (raw GitHub URLs).
+ * Render llms.txt (https://llmstxt.org) with every link absolute. `base` is the
+ * gateway mount URL (`layout: 'served'`) or the public repo's raw URL (`layout: 'repo'`,
+ * the committed copy); root-level files always point at the public repo.
  */
 export function renderLlmsTxt(base, { layout = 'repo' } = {}) {
   const b = base.replace(/\/+$/, '')
-  const link = (file) => `${b}/${layout === 'served' ? servedPath(file) : file}`
+  const link = (file) => (isServed(file) || layout === 'repo' ? `${b}/${file}` : `${PUBLIC_REPO_BLOB}/${file}`)
   const out = [`# tron-pay-gateway`, '', `> ${SUMMARY}`, '']
   out.push('Key facts for agents:', '')
   out.push('- Merchant API lives under `<mount>/api/v1/*`, bearer-authenticated. Use a scoped key (`payments:create`, `payments:read`) for anything automated; the master key only mints keys.')
@@ -62,23 +61,6 @@ export function renderLlmsTxt(base, { layout = 'repo' } = {}) {
   out.push('- [Public repository](https://github.com/AQaddora/tron-pay-gateway): source, issues, releases.')
   out.push('')
   return out.join('\n')
-}
-
-/**
- * Markdown of one doc as served at <mount>/docs/<name>. Root-level files
- * (README, ARCHITECTURE, SECURITY) link to `docs/…` and to repo paths that are
- * not served; rewrite those so every link resolves from the served location.
- */
-export function renderDoc(file) {
-  const md = readFileSync(path.join(PACKAGE_ROOT, file), 'utf8')
-  if (file.startsWith('docs/')) return md
-  const served = new Set(DOCS.map((d) => path.basename(d.file)))
-  return md.replace(/\]\(([^)\s#]+)(#[^)]*)?\)/g, (m, target, hash = '') => {
-    if (/^[a-z]+:/i.test(target) || target.startsWith('/')) return m
-    if (target.startsWith('docs/')) return `](${target.slice(5)}${hash})`
-    if (served.has(target)) return m
-    return `](${PUBLIC_REPO_BLOB}/${target}${hash})`
-  })
 }
 
 /** Every doc concatenated, each introduced by an HTML comment naming the file. */

@@ -1,23 +1,11 @@
-import { test, after } from 'node:test'
+import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import express from 'express'
+import { createHash } from 'node:crypto'
 import { openStore } from '../src/store.js'
-import { createKeyService, SCOPES, API_KEY_RE, hashKey } from '../src/keys.js'
-import { createGateway } from '../src/index.js'
+import { createKeyService, SCOPES, API_KEY_RE } from '../src/keys.js'
+import { bootGateway, MASTER_KEY as MASTER } from './helpers.js'
 
-const STATIC = 'TCtQo98CgmhvnkmNNMN8NF9TSoTUPcBjda'
-const MASTER = 'gw_master_key_1234567890'
 const NOW = 1_800_000_000_000
-
-class FakeClient {
-  network = 'nile'
-  txUrl(id) { return `https://x/${id}` }
-  addressUrl(a) { return `https://x/a/${a}` }
-  async getHeadBlockNumber() { return 1 }
-  async getTrc20Transfers() { return [] }
-  async getTrxTransfers() { return [] }
-  async getTransactionInfo() { return null }
-}
 
 test('key service: create returns the secret once, stores only a hash, authenticates and revokes', () => {
   const store = openStore(':memory:')
@@ -35,7 +23,7 @@ test('key service: create returns the secret once, stores only a hash, authentic
 
   // the secret never lands in the database
   const row = store.db.prepare('SELECT * FROM api_keys WHERE id = ?').get(created.id)
-  assert.equal(row.hash, hashKey(created.key))
+  assert.equal(row.hash, createHash('sha256').update(created.key).digest('hex'))
   assert.equal(JSON.stringify(row).includes(created.key), false)
 
   t += 5_000
@@ -69,26 +57,10 @@ test('key service: validates name and scopes', () => {
 })
 
 async function boot() {
-  let t = NOW
-  const gateway = createGateway({
-    dbPath: ':memory:',
-    apiKey: MASTER,
-    webhookSecret: 'whsec_test_secret_0123456789',
-    strategy: 'static',
-    address: STATIC,
-    client: new FakeClient(),
-    publicUrl: 'https://pay.example.test',
-    now: () => t,
-    log: () => {},
-  })
-  const app = express()
-  app.use('/', gateway.router)
-  const server = await new Promise((resolve) => { const s = app.listen(0, () => resolve(s)) })
-  const base = `http://127.0.0.1:${server.address().port}`
+  const { gateway, base } = await bootGateway({ mount: '/' })
   const call = (key, path, init = {}) =>
     fetch(base + path, { ...init, headers: { ...(key ? { authorization: `Bearer ${key}` } : {}), 'content-type': 'application/json', ...(init.headers || {}) } })
-  after(() => { server.close(); gateway.stop() })
-  return { gateway, base, call, tick: (ms) => { t += ms } }
+  return { gateway, base, call }
 }
 
 test('HTTP: the master key manages keys; scoped keys cannot', async () => {

@@ -43,9 +43,11 @@ const parsed = (result) => {
   return result.structuredContent
 }
 
+const scopedKey = (gateway, scopes, name = scopes.join('+')) => gateway.keys.create({ name, scopes }).key
+
 test('tools are listed with annotations and instructions', async () => {
-  const { url } = await bootGateway()
-  const client = await connect({ GATEWAY_URL: url, GATEWAY_API_KEY: MASTER })
+  const { url, gateway } = await bootGateway()
+  const client = await connect({ GATEWAY_URL: url, GATEWAY_API_KEY: scopedKey(gateway, ['payments:read']) })
   const { tools } = await client.listTools()
   assert.deepEqual(tools.map((t) => t.name).sort(), ['create_payment_intent', 'gateway_health', 'get_payment_intent', 'list_payments'])
   const create = tools.find((t) => t.name === 'create_payment_intent')
@@ -56,15 +58,14 @@ test('tools are listed with annotations and instructions', async () => {
   assert.match(client.getInstructions(), /fulfil only on paid/i)
 })
 
-test('create → get → list with a scoped key; operator-pinned webhook and default URLs', async () => {
+test('create → get → list with a scoped key; operator-pinned webhook', async () => {
   const { url, gateway } = await bootGateway()
-  const key = gateway.keys.create({ name: 'agent', scopes: ['payments:create', 'payments:read'] }).key
-  const client = await connect({ GATEWAY_URL: url, GATEWAY_API_KEY: key, GATEWAY_WEBHOOK_URL: 'https://shop.test/hooks/tron', GATEWAY_SUCCESS_URL: 'https://shop.test/thanks?pi={id}', GATEWAY_EXPECT_NETWORK: 'nile' })
+  const client = await connect({ GATEWAY_URL: url, GATEWAY_API_KEY: scopedKey(gateway, ['payments:create', 'payments:read']), GATEWAY_WEBHOOK_URL: 'https://shop.test/hooks/tron', GATEWAY_EXPECT_NETWORK: 'nile' })
 
   const health = parsed(await client.callTool({ name: 'gateway_health', arguments: {} }))
   assert.equal(health.network, 'nile')
 
-  const created = parsed(await client.callTool({ name: 'create_payment_intent', arguments: { amount: '12.5', reference: 'order-77', description: 'Hat', metadata: { sku: 'hat-1' } } }))
+  const created = parsed(await client.callTool({ name: 'create_payment_intent', arguments: { amount: '12.5', reference: 'order-77', description: 'Hat', metadata: { sku: 'hat-1' }, successUrl: 'https://shop.test/thanks?pi={id}' } }))
   assert.match(created.id, /^pi_/)
   assert.equal(created.amount, '12.5')
   assert.equal(created.checkoutUrl, `https://pay.example.test/gw/pay/${created.id}`)
@@ -82,15 +83,15 @@ test('create → get → list with a scoped key; operator-pinned webhook and def
   const listed = parsed(await client.callTool({ name: 'list_payments', arguments: { reference: 'order-77' } }))
   assert.equal(listed.total, 1)
   assert.equal(listed.items[0].id, created.id)
-  assert.equal('metadata' in listed.items[0], false, 'summaries keep the payload small')
+  assert.equal('metadata' in listed.items[0], false, 'merchant-internal fields stay out of the model context')
+  assert.equal('webhookUrl' in created, false)
   const none = parsed(await client.callTool({ name: 'list_payments', arguments: { status: 'paid' } }))
   assert.equal(none.total, 0)
 })
 
 test('errors come back as isError with the gateway code; scopes are enforced server-side', async () => {
   const { url, gateway } = await bootGateway()
-  const createOnly = gateway.keys.create({ name: 'create-only', scopes: ['payments:create'] }).key
-  const client = await connect({ GATEWAY_URL: url, GATEWAY_API_KEY: createOnly })
+  const client = await connect({ GATEWAY_URL: url, GATEWAY_API_KEY: scopedKey(gateway, ['payments:create']) })
 
   const bad = await client.callTool({ name: 'create_payment_intent', arguments: { amount: '0' } })
   assert.equal(bad.isError, true)
@@ -126,23 +127,29 @@ test('startup refuses bad configuration and the wrong network without echoing th
   r = await run({ GATEWAY_URL: 'http://127.0.0.1:9' })
   assert.equal(r.status, 1)
   assert.match(r.stderr, /GATEWAY_API_KEY/)
-  const { url } = await bootGateway()
-  r = await run({ GATEWAY_URL: url, GATEWAY_API_KEY: 'gwk_secret_value_that_must_not_leak', GATEWAY_EXPECT_NETWORK: 'mainnet' })
+  r = await run({ GATEWAY_URL: 'http://127.0.0.1:9', GATEWAY_API_KEY: MASTER })
+  assert.equal(r.status, 1, 'the master key (or anything that is not a gwk_ key) is refused')
+  assert.match(r.stderr, /not a scoped key/)
+  assert.equal(r.stderr.includes(MASTER), false)
+  const { url, gateway } = await bootGateway()
+  const leak = scopedKey(gateway, ['payments:read'])
+  r = await run({ GATEWAY_URL: url, GATEWAY_API_KEY: leak, GATEWAY_EXPECT_NETWORK: 'mainnet' })
   assert.equal(r.status, 1)
   assert.match(r.stderr, /gateway is on nile, GATEWAY_EXPECT_NETWORK is mainnet/)
-  assert.equal(r.stderr.includes('gwk_secret_value_that_must_not_leak'), false)
+  assert.equal(r.stderr.includes(leak), false)
   r = await run({ GATEWAY_URL: 'http://127.0.0.1:9', GATEWAY_API_KEY_FILE: '/nonexistent/key' })
   assert.equal(r.status, 1)
   assert.match(r.stderr, /GATEWAY_API_KEY_FILE could not be read/)
 })
 
-test('configFromEnv reads the key from a file and validates optional URLs', async () => {
+test('configFromEnv reads the key from a file and validates the webhook URL', async () => {
   const { writeFileSync, mkdtempSync } = await import('node:fs')
   const dir = mkdtempSync('/tmp/gw-mcp-')
-  writeFileSync(`${dir}/key`, 'gwk_from_file\n')
+  const key = 'gwk_' + 'f'.repeat(40)
+  writeFileSync(`${dir}/key`, `${key}\n`)
   const c = configFromEnv({ GATEWAY_URL: 'https://g.test/pay', GATEWAY_API_KEY_FILE: `${dir}/key` })
-  assert.equal(c.apiKey, 'gwk_from_file')
+  assert.equal(c.apiKey, key)
   assert.equal(c.webhookUrl, undefined)
-  assert.throws(() => configFromEnv({ GATEWAY_URL: 'https://g.test', GATEWAY_API_KEY: 'k', GATEWAY_WEBHOOK_URL: 'ftp://x' }), /GATEWAY_WEBHOOK_URL/)
-  assert.throws(() => configFromEnv({ GATEWAY_URL: 'g.test', GATEWAY_API_KEY: 'k' }), /GATEWAY_URL/)
+  assert.throws(() => configFromEnv({ GATEWAY_URL: 'https://g.test', GATEWAY_API_KEY: key, GATEWAY_WEBHOOK_URL: 'ftp://x' }), /GATEWAY_WEBHOOK_URL/)
+  assert.throws(() => configFromEnv({ GATEWAY_URL: 'g.test', GATEWAY_API_KEY: key }), /GATEWAY_URL/)
 })

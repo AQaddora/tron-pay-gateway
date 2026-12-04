@@ -233,8 +233,6 @@ export class GatewayClient {
   }
   stats(): Promise<Stats>
   health(): Promise<Health>
-  publicPayment(id: string): Promise<PublicPaymentIntent>
-  checkoutUrl(id: string): string
   request<T = unknown>(method: string, path: string, options?: { body?: unknown; auth?: boolean }): Promise<T>
 }
 
@@ -259,3 +257,8 @@ export const EVENT_HEADER: 'x-tron-gateway-event'
 export const DELIVERY_HEADER: 'x-tron-gateway-delivery'
 export const VERSION: string
 export const SETTLED_STATUSES: IntentStatus[]
+export const INTENT_STATUSES: IntentStatus[]
+/** pi_ + 16 base-36 chars */
+export const INTENT_ID_RE: RegExp
+/** gwk_ + 40 base-36 chars: a scoped key (the master key has no fixed shape) */
+export const API_KEY_RE: RegExp

@@ -2,11 +2,13 @@
 // Zero dependencies: global fetch, AbortSignal.timeout. Every failure is a
 // GatewayError carrying the server's { status, code, message, field } so a
 // backend (or an AI agent) can branch on `code` instead of parsing text.
+import { createRequire } from 'node:module'
 import { verifySignature } from './webhooks.js'
 
 export { verifySignature, signPayload, SIGNATURE_HEADER, EVENT_HEADER, DELIVERY_HEADER } from './webhooks.js'
+export { INTENT_ID_RE, API_KEY_RE, INTENT_STATUSES } from './ids.js'
 
-export const VERSION = '0.2.0'
+export const VERSION = createRequire(import.meta.url)('../package.json').version
 /** Statuses after which an intent no longer changes on its own (expired can still be paid late, see docs). */
 export const SETTLED_STATUSES = ['paid', 'underpaid', 'expired']
 
@@ -31,7 +33,7 @@ export class GatewayError extends Error {
  * handler cannot forget to check the result.
  */
 export function parseWebhook({ secret, header, body, toleranceMs, now }) {
-  if (!verifySignature({ secret, header, body, ...(toleranceMs !== undefined ? { toleranceMs } : {}), ...(now !== undefined ? { now } : {}) })) {
+  if (!verifySignature({ secret, header, body, toleranceMs, now })) {
     throw new GatewayError('webhook signature is missing, invalid or too old', { status: 400, code: 'bad_signature' })
   }
   return JSON.parse(body)
@@ -105,10 +107,6 @@ export class GatewayClient {
   stats() { return this.request('GET', '/api/v1/stats', { auth: true }) }
   /** Public: { ok, network, strategy, requiredConfirmations, watcher } — assert `network` before going live. */
   health() { return this.request('GET', '/health') }
-  /** Public view of one intent (what the checkout page sees). */
-  publicPayment(id) { return this.request('GET', `/api/v1/public/payments/${encodeURIComponent(id)}`) }
-  /** Hosted checkout URL for an intent id (the server also returns it as `checkoutUrl`). */
-  checkoutUrl(id) { return `${this.baseUrl}/pay/${encodeURIComponent(id)}` }
 
   /** Low-level: JSON in, JSON out, GatewayError otherwise. `path` is relative to baseUrl. */
   async request(method, path, { body, auth = false } = {}) {

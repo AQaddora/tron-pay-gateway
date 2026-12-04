@@ -4,7 +4,7 @@
 // or a store backend a narrower one. Safe to run while the server is up
 // (SQLite WAL). Reads GATEWAY_DB_PATH from the environment or ./.env.
 //
-//   node bin/apikeys.js create --name "store-bot" --scopes payments:create,payments:read
+//   node bin/apikeys.js create --name "store-bot" --scopes payments:create,payments:read   (also: npx tron-pay-gateway-apikeys …)
 //   node bin/apikeys.js list
 //   node bin/apikeys.js revoke ak_…
 //
@@ -12,6 +12,7 @@
 // consumer's secret store (env var, vault) — never in a repo, a chat or a log.
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
 import { openStore } from '../src/store.js'
 import { createKeyService, SCOPES } from '../src/keys.js'
 import { loadEnvFile } from '../src/env.js'
@@ -19,16 +20,12 @@ import { loadEnvFile } from '../src/env.js'
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 loadEnvFile(process.env.GATEWAY_ENV_FILE || path.join(root, '.env'))
 
-const [cmd, ...rest] = process.argv.slice(2)
-const flags = {}
-const positional = []
-for (let i = 0; i < rest.length; i++) {
-  if (!rest[i].startsWith('--')) {
-    positional.push(rest[i])
-    continue
-  }
-  const value = rest[i + 1] !== undefined && !rest[i + 1].startsWith('--') ? rest[++i] : ''
-  flags[rest[i - (value === '' ? 0 : 1)].slice(2)] = value
+let cmd, flags, positional
+try {
+  ;({ values: flags, positionals: [cmd, ...positional] } = parseArgs({ allowPositionals: true, options: { name: { type: 'string' }, scopes: { type: 'string' } } }))
+} catch (err) {
+  console.error(`error: ${err.message}`)
+  process.exit(1)
 }
 
 const usage = `usage:
