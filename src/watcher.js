@@ -97,6 +97,7 @@ export function createWatcher({ store, client, intents, webhooks, now = Date.now
   }
 
   const confirmationsAt = (head, blockNumber) => (Number.isInteger(blockNumber) ? Math.max(head - blockNumber + 1, 0) : 0)
+  const intentById = (group, id) => group.find((i) => i.id === id)
 
   function recordPayment({ transfer, intent, known, blockNumber, head, t }) {
     const confirmations = confirmationsAt(head, blockNumber)
@@ -147,8 +148,6 @@ export function createWatcher({ store, client, intents, webhooks, now = Date.now
       touched.add(p.intentId)
     })
   }
-
-  const intentById = (group, id) => group.find((i) => i.id === id)
 
   function transition(intent, status, patch, t, data) {
     const updated = store.updateIntent(intent.id, { ...patch, status }, t)
