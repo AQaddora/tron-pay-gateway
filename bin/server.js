@@ -1,24 +1,14 @@
 #!/usr/bin/env node
 // Standalone server: reads configuration from the environment (or a .env file
 // next to the package), mounts the gateway at `/` and starts the watcher.
-import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import express from 'express'
 import { createGateway, optionsFromEnv } from '../src/index.js'
+import { loadEnvFile } from '../src/env.js'
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
-
-// Minimal .env loader (no dependency): KEY=value lines, # comments, optional quotes.
-const envFile = process.env.GATEWAY_ENV_FILE || path.join(root, '.env')
-if (existsSync(envFile)) {
-  for (const line of readFileSync(envFile, 'utf8').split('\n')) {
-    const m = /^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$/.exec(line)
-    if (!m || line.trim().startsWith('#')) continue
-    const value = m[2].replace(/^(['"])(.*)\1$/, '$2')
-    if (process.env[m[1]] === undefined) process.env[m[1]] = value
-  }
-}
+loadEnvFile(process.env.GATEWAY_ENV_FILE || path.join(root, '.env'))
 
 const PORT = Number(process.env.PORT || 3100)
 const MOUNT = (process.env.GATEWAY_MOUNT_PATH || '/').replace(/\/$/, '') || '/'
