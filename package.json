@@ -1,0 +1,35 @@
+{
+  "name": "tron-pay-gateway",
+  "version": "0.1.0",
+  "description": "Self-hosted, open-source payment gateway for TRON: accept USDT (TRC-20) and TRX with per-order deposit addresses, confirmation tracking, signed webhooks, a hosted checkout and a merchant dashboard.",
+  "license": "MIT",
+  "type": "module",
+  "main": "src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./webhooks": "./src/webhooks.js",
+    "./tron": "./src/tron/index.js"
+  },
+  "bin": {
+    "tron-pay-gateway": "bin/server.js"
+  },
+  "files": ["src", "bin", "public", "docs", "README.md", "LICENSE"],
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node bin/server.js",
+    "dev": "node --watch bin/server.js",
+    "test": "node --test test/",
+    "test:live": "TRON_LIVE=1 node --test test/live.nile.test.js",
+    "test:coverage": "node --test --experimental-test-coverage test/"
+  },
+  "keywords": ["tron", "trc20", "usdt", "trx", "payment", "gateway", "crypto", "checkout", "webhooks"],
+  "repository": { "type": "git", "url": "https://github.com/AQaddora/aqaddoura.com", "directory": "gateway" },
+  "dependencies": {
+    "@noble/curves": "^1.9.0",
+    "@noble/hashes": "^1.8.0",
+    "@scure/bip32": "^1.7.0",
+    "better-sqlite3": "^11.3.0",
+    "express": "^4.21.0",
+    "qrcode": "^1.5.4"
+  }
+}
