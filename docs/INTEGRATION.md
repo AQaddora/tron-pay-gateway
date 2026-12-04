@@ -5,11 +5,12 @@ aqaddoura.com is the first live store on this gateway. It is a Vite/React SPA on
 ## Server (`server/`)
 
 1. **Dependency** — `server/package.json` has `"tron-pay-gateway": "file:../gateway"`.
-2. **Mount** — `server/lib/gateway.js` calls `createGateway()` with env from `server/.env` and `server/index.js` mounts `gateway.router` at **`/pay`** and calls `gateway.start()`. Nothing is mounted (and no watcher runs) when `GATEWAY_API_KEY` is unset, so local dev without crypto config keeps working.
+2. **Mount** — `server/lib/gateway.js` calls `createGateway(optionsFromEnv(process.env, …))` with env from `server/.env` and `server/index.js` mounts `gateway.router` at **`/pay`** and calls `gateway.start()`. Nothing is mounted (and no watcher runs) when `GATEWAY_API_KEY` is unset, so local dev without crypto config keeps working.
 3. **Catalogue + checkout** — `server/routes/store.js`:
    - `GET /api/store/products` — the static catalogue (`server/lib/storeProducts.js`).
-   - `POST /api/store/checkout { productId, asset, email? }` — creates the intent **in-process** (`gateway.intents.create`) with `reference = <product>-<id>`, `successUrl = https://aqaddoura.com/store/thanks?pi=<id>` and `webhookUrl` pointing back at this same server, then returns `{ checkoutUrl }`.
-   - `POST /api/store/webhook` — raw-body route that verifies the signature with `verifySignature()` and records paid orders in the `store_orders` SQLite table.
+   - `POST /api/store/checkout { productId, asset, email? }` — rate-limited per IP; creates the intent **in-process** (`gateway.intents.create`) with `reference: '<product>-{id}'`, `successUrl: 'https://aqaddoura.com/store/thanks?pi={id}'` (the gateway fills `{id}`) and `webhookUrl` pointing back at this same server, then returns `{ checkoutUrl }`.
+   - `POST /api/store/webhook` — `express.raw()` route that verifies the signature with `verifySignature()`; `payment.paid` stamps `paid_at` on the `store_orders` row (the fulfilment hook). Payment *state* is never mirrored: the receipt reads it live from the gateway.
+   - `GET /api/store/orders/:id/download` — streams a paid digital product from `STORE_DOWNLOAD_DIR` (never from `front/public`); 402 until the gateway says `paid`.
    - `GET /api/store/orders/:id/status` — tiny public status endpoint used by the thank-you page.
 
 ```

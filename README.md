@@ -82,6 +82,7 @@ Send the customer to `checkoutUrl`. Get free Nile test USDT from the [Nile fauce
 | How orders are matched | By address | By exact amount (TRC-20 has no memo field) |
 | Partial / over payment | Summed, over-payment is fine | Must pay the exact amount |
 | Setup | Export the account **xpub** for `m/44'/195'/0'` from your wallet (`node bin/keys.js xpub`) | Paste your address |
+| Watch out for | Wallet gap limits: fund from a wallet that scans ≥ 20 unused addresses, or sweep periodically | Many unrelated inbound transfers on the same address slow polling |
 | Keys on the server | None (xpub only, cannot spend) | None |
 
 With `hd`, index `0/i` is derived for order `i`. Verify with your wallet before going live: `node bin/keys.js check <xpub> 0 <first-receive-address>`.
@@ -100,7 +101,7 @@ pending ──(transfer seen)──▶ confirming ──(≥ required confirmati
 expired ──(paid within 24h grace)──▶ paid (paidLate: true)     underpaid
 ```
 
-Every transition except `pending → confirming` is idempotent and fires exactly one webhook.
+Every transition except `pending → confirming` is idempotent and fires exactly one webhook. Expired orders keep their address/amount reserved and stay watched for `GATEWAY_EXPIRED_GRACE_HOURS` (default 24) so a slow payer is still credited.
 
 ---
 
@@ -126,9 +127,13 @@ const app = express()
 app.use('/pay', gateway.router)   // checkout: /pay/pay/:id, api: /pay/api/v1/…, dashboard: /pay/dashboard
 app.listen(4000, () => gateway.start())
 
-// In-process, no HTTP round-trip needed:
-const intent = gateway.intents.create({ amount: '25', asset: 'USDT', reference: 'order-1042' })
+// In-process, no HTTP round-trip needed. "{id}" in reference/successUrl/cancelUrl
+// becomes the new intent id, so the thank-you page knows which order it is.
+const intent = gateway.intents.create({ amount: '25', asset: 'USDT', reference: 'order-1042', successUrl: 'https://your-shop.example/thanks?pi={id}' })
 console.log(gateway.checkoutUrl(intent.id))
+
+// Prefer env-driven config? optionsFromEnv() reads the same GATEWAY_* / TRON_* vars as bin/server.js:
+// createGateway({ ...optionsFromEnv(process.env, { root: __dirname, mount: '/pay' }), branding: {...} })
 ```
 
 Verify webhooks in your backend:

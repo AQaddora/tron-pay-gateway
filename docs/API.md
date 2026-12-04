@@ -59,12 +59,14 @@ Codes: `validation_error` (400), `bad_request` (400), `unauthorized` (401), `not
   "description": "Consulting",    // optional, ≤ 500 chars, shown on checkout
   "metadata": { "email": "…" },   // optional object, ≤ 4 KB, never shown to the customer
   "webhookUrl": "https://…",      // optional http(s)
-  "successUrl": "https://…",      // optional; checkout offers "Return to merchant" + auto-redirect
+  "successUrl": "https://…/thanks?pi={id}", // optional; "{id}" is replaced with the new intent id (also in cancelUrl and reference)
   "cancelUrl": "https://…",       // optional
   "expiresInMinutes": 30          // optional, 1 … 10080
 }
 ```
 → `201 PaymentIntent`
+
+Returns `201 PaymentIntent`. Validation runs before any address index or amount tag is consumed.
 
 ### `GET /api/v1/payments?status=&limit=50&offset=0` — list
 → `{ items: PaymentIntent[], total, limit, offset }` newest first.
