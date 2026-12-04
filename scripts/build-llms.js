@@ -6,5 +6,5 @@ import path from 'node:path'
 import { PACKAGE_ROOT, PUBLIC_REPO_RAW, renderLlmsTxt } from '../src/docs.js'
 
 const out = path.join(PACKAGE_ROOT, 'llms.txt')
-writeFileSync(out, renderLlmsTxt(PUBLIC_REPO_RAW))
+writeFileSync(out, renderLlmsTxt(PUBLIC_REPO_RAW, { layout: 'repo' }))
 console.log(`wrote ${out}`)

@@ -168,11 +168,14 @@ export function createIntentService({ store, webhooks, now = Date.now, config })
 
     get: (id) => store.getIntent(id),
 
+    /** Page through intents. Filters are validated here so HTTP and in-process callers fail the same way (Express hands arrays for repeated query keys, which SQLite cannot bind). */
     list({ status, reference, limit = 50, offset = 0 } = {}) {
       const lim = Math.min(Math.max(Number(limit) || 50, 1), 200)
       const off = Math.max(Number(offset) || 0, 0)
+      const st = validateText(status, 'status', 20)
+      if (st !== null && !INTENT_STATUSES.includes(st)) throw new ValidationError(`status must be one of ${INTENT_STATUSES.join(', ')}`, 'status')
       const ref = validateText(reference, 'reference', MAX_REFERENCE_LEN)
-      return { items: store.listIntents({ status, reference: ref, limit: lim, offset: off }), total: store.countIntents({ status, reference: ref }), limit: lim, offset: off }
+      return { items: store.listIntents({ status: st, reference: ref, limit: lim, offset: off }), total: store.countIntents({ status: st, reference: ref }), limit: lim, offset: off }
     },
 
     /** Mark pending intents past their expiry as expired. Returns how many flipped. */

@@ -65,9 +65,10 @@ export async function createStore({ gatewayUrl, apiKey, webhookSecret, siteOrigi
       if (err instanceof GatewayError && err.code === 'bad_signature') return res.status(400).json({ error: 'bad_signature' })
       return next(err)
     }
-    const deliveryId = req.get('x-tron-gateway-delivery')
+    const deliveryId = req.get('x-tron-gateway-delivery') || event.id
     if (seenDeliveries.has(deliveryId)) return res.json({ ok: true, duplicate: true })
     seenDeliveries.add(deliveryId)
+    if (seenDeliveries.size > 10_000) seenDeliveries.delete(seenDeliveries.values().next().value) // oldest first; a real store persists this
     try {
       if (event.type === 'payment.paid') {
         // Fulfil from the API's view of the intent, not from the webhook body alone.

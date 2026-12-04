@@ -23,9 +23,12 @@ const [cmd, ...rest] = process.argv.slice(2)
 const flags = {}
 const positional = []
 for (let i = 0; i < rest.length; i++) {
-  if (rest[i].startsWith('--')) flags[rest[i].slice(2)] = rest[i + 1] ?? ''
-  else positional.push(rest[i])
-  if (rest[i].startsWith('--')) i++
+  if (!rest[i].startsWith('--')) {
+    positional.push(rest[i])
+    continue
+  }
+  const value = rest[i + 1] !== undefined && !rest[i + 1].startsWith('--') ? rest[++i] : ''
+  flags[rest[i - (value === '' ? 0 : 1)].slice(2)] = value
 }
 
 const usage = `usage:

@@ -140,3 +140,11 @@ test('get/list pass through the store', () => {
   assert.equal(svc.list({ limit: 10 }).items.length, 1)
   assert.equal(svc.list({ limit: 10 }).total, 1)
 })
+
+test('list: filters are validated for every caller, not only over HTTP', () => {
+  const intents = createIntentService({ store: openStore(':memory:'), config: { strategy: 'static', address: 'TCtQo98CgmhvnkmNNMN8NF9TSoTUPcBjda' } })
+  assert.throws(() => intents.list({ status: ['paid'] }), ValidationError)
+  assert.throws(() => intents.list({ status: 'bogus' }), /status must be one of/)
+  assert.throws(() => intents.list({ reference: { a: 1 } }), ValidationError)
+  assert.equal(intents.list({ status: 'paid', reference: '' }).total, 0)
+})

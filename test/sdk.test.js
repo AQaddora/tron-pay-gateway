@@ -157,3 +157,24 @@ test('client: request timeout and non-JSON answers become GatewayError', async (
   await assert.rejects(down.health(), (err) => err instanceof GatewayError && err.code === 'network_error')
   assert.throws(() => new GatewayClient({}), /baseUrl/)
 })
+
+test('client: waitFor honours an AbortSignal and leaves no listeners behind', async () => {
+  const { base } = await boot()
+  const gw = new GatewayClient({ baseUrl: base, apiKey: MASTER })
+  const pi = await gw.payments.create({ amount: '1' })
+  const pre = new AbortController()
+  pre.abort()
+  await assert.rejects(gw.payments.waitFor(pi.id, { signal: pre.signal, intervalMs: 5 }), (err) => err.code === 'aborted')
+
+  const warnings = []
+  const onWarning = (w) => warnings.push(w.name)
+  process.on('warning', onWarning)
+  const ac = new AbortController()
+  const p = gw.payments.waitFor(pi.id, { signal: ac.signal, intervalMs: 2, timeoutMs: 5_000 })
+  await new Promise((r) => setTimeout(r, 80)) // dozens of polls
+  ac.abort()
+  await assert.rejects(p, (err) => err.code === 'aborted')
+  await new Promise((r) => setImmediate(r))
+  process.off('warning', onWarning)
+  assert.equal(warnings.includes('MaxListenersExceededWarning'), false)
+})

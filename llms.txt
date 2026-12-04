@@ -35,5 +35,5 @@ Key facts for agents:
 
 ## Optional
 
-- [Everything in one file](https://raw.githubusercontent.com/AQaddora/tron-pay-gateway/main/docs/llms-full.txt): all of the above concatenated, for a single fetch.
+- Every running gateway serves this index at `<mount>/llms.txt`, each doc at `<mount>/docs/<name>.md` and everything in one file at `<mount>/docs/llms-full.txt`.
 - [Public repository](https://github.com/AQaddora/tron-pay-gateway): source, issues, releases.

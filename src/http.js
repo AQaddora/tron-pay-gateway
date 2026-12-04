@@ -7,12 +7,12 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import QRCode from 'qrcode'
-import { ValidationError, INTENT_STATUSES } from './intents.js'
+import { ValidationError } from './intents.js'
 import { intentToJSON, intentToPublicJSON, eventToJSON } from './serialize.js'
 import { fromUnits } from './tron/amount.js'
 import { INTENT_ID_RE, WEBHOOK_ID_RE } from './ids.js'
 import { KEY_ID_RE } from './keys.js'
-import { DOCS, PACKAGE_ROOT, renderLlmsTxt, renderLlmsFull } from './docs.js'
+import { DOCS, PACKAGE_ROOT, renderLlmsTxt, renderLlmsFull, renderDoc } from './docs.js'
 
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public')
 const QR_CACHE_MAX = 500
@@ -148,19 +148,20 @@ export function createRouter({ store, client, intents, webhooks, watcher, keys, 
   // ── docs for humans and agents ───────────────────────────────────────
   // llms.txt links are absolute under the mount's public URL, so an agent
   // that knows only the gateway's address can fetch every doc from it.
-  const sendText = (res, type, body) => {
+  const sendText = (res, type, body, cache = 'public, max-age=300') => {
     res.setHeader('content-type', `${type}; charset=utf-8`)
     res.setHeader('access-control-allow-origin', '*')
-    res.setHeader('cache-control', 'public, max-age=300')
+    res.setHeader('cache-control', cache)
     res.send(body)
   }
-  router.get('/llms.txt', (req, res) => sendText(res, 'text/plain', renderLlmsTxt(publicUrl || `${req.protocol}://${req.get('host')}${req.baseUrl}`)))
+  // Without a configured publicUrl the base comes from the request's Host header, so never let a shared cache keep that copy.
+  router.get('/llms.txt', (req, res) => sendText(res, 'text/plain', renderLlmsTxt(publicUrl || `${req.protocol}://${req.get('host')}${req.baseUrl}`, { layout: 'served' }), 'no-store'))
   router.get('/docs/llms-full.txt', (_req, res) => sendText(res, 'text/plain', renderLlmsFull()))
-  const docFiles = new Map(DOCS.map((d) => [d.file.replace(/^docs\//, ''), d.file]))
+  const docFiles = new Map(DOCS.map((d) => [path.basename(d.file), d.file]))
   router.get('/docs/:name', (req, res, next) => {
     const file = docFiles.get(req.params.name)
     if (!file) return next()
-    sendText(res, 'text/markdown', readFileSync(path.join(PACKAGE_ROOT, file), 'utf8'))
+    sendText(res, 'text/markdown', renderDoc(file))
   })
   router.use('/docs/images', serveStatic(path.join(PACKAGE_ROOT, 'docs', 'images'), { index: false, maxAge: '1d' }))
 
@@ -175,18 +176,8 @@ export function createRouter({ store, client, intents, webhooks, watcher, keys, 
     res.status(201).json(withCheckout(intentToJSON(intent, { client })))
   })
 
-  // Express turns repeated/bracketed query keys into arrays and objects, which
-  // SQLite cannot bind — reject anything that is not a plain string up front.
-  const stringQuery = (req, name) => {
-    const v = req.query[name]
-    if (v === undefined || v === '') return undefined
-    if (typeof v !== 'string') throw new ValidationError(`${name} must be a single string`, name)
-    return v
-  }
   api.get('/payments', requireScope('payments:read'), (req, res) => {
-    const status = stringQuery(req, 'status')
-    if (status !== undefined && !INTENT_STATUSES.includes(status)) throw new ValidationError(`status must be one of ${INTENT_STATUSES.join(', ')}`, 'status')
-    const { items, total, limit, offset } = intents.list({ status, reference: stringQuery(req, 'reference'), limit: req.query.limit, offset: req.query.offset })
+    const { items, total, limit, offset } = intents.list({ status: req.query.status, reference: req.query.reference, limit: req.query.limit, offset: req.query.offset })
     res.json({ items: items.map((i) => withCheckout(intentToJSON(i, { client }))), total, limit, offset })
   })
 

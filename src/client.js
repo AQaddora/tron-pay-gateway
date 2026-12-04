@@ -76,13 +76,16 @@ export class GatewayClient {
        */
       waitFor: async (id, { until = SETTLED_STATUSES, intervalMs = 5_000, timeoutMs = 30 * 60_000, signal } = {}) => {
         const deadline = Date.now() + timeoutMs
+        const aborted = () => new GatewayError('waitFor aborted', { code: 'aborted' })
         for (;;) {
+          if (signal?.aborted) throw aborted()
           const intent = await this.payments.get(id)
           if (until.includes(intent.status)) return intent
           if (Date.now() + intervalMs > deadline) throw new GatewayError(`payment ${id} is still ${intent.status} after ${timeoutMs} ms`, { code: 'timeout', body: intent })
           await new Promise((resolve, reject) => {
-            const t = setTimeout(resolve, intervalMs)
-            signal?.addEventListener('abort', () => { clearTimeout(t); reject(new GatewayError('waitFor aborted', { code: 'aborted' })) }, { once: true })
+            const onAbort = () => { clearTimeout(t); reject(aborted()) }
+            const t = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve() }, intervalMs)
+            signal?.addEventListener('abort', onAbort, { once: true })
           })
         }
       },
