@@ -7,6 +7,7 @@ import { createIntentService } from './intents.js'
 import { createWatcher } from './watcher.js'
 import { WebhookDispatcher } from './webhooks.js'
 import { createRouter } from './http.js'
+import { createKeyService } from './keys.js'
 
 export { TronClient, NETWORKS } from './tron/client.js'
 export { verifySignature, signPayload } from './webhooks.js'
@@ -16,6 +17,7 @@ export { isValidAddress } from './tron/address.js'
 export { deriveAddress, accountXpubFromSeed } from './tron/hd.js'
 export { rateLimit } from './http.js'
 export { INTENT_ID_RE, WEBHOOK_ID_RE } from './ids.js'
+export { SCOPES, API_KEY_RE } from './keys.js'
 export { intentToJSON, intentToPublicJSON, eventToJSON } from './serialize.js'
 
 const MIN_SECRET_LEN = 16
@@ -95,11 +97,12 @@ export function createGateway(o = {}) {
     config: { strategy: o.strategy || 'static', xpub: o.xpub, address: o.address, requiredConfirmations: o.requiredConfirmations, expiryMinutes: o.expiryMinutes, expiredGraceMs: o.expiredGraceMs, maxAmount: o.maxAmount },
   })
   const watcher = createWatcher({ store, client, intents, webhooks, now, log, config: { pollIntervalMs: o.pollIntervalMs } })
+  const keys = createKeyService({ store, now })
 
   const publicUrl = (o.publicUrl || '').replace(/\/$/, '')
   const checkoutUrl = (id) => `${publicUrl}/pay/${id}`
   const branding = { name: 'TRON Pay', ...(o.branding || {}) }
-  const router = createRouter({ store, client, intents, webhooks, watcher, apiKey: o.apiKey, branding, checkoutUrl, log })
+  const router = createRouter({ store, client, intents, webhooks, watcher, keys, apiKey: o.apiKey, branding, checkoutUrl, log })
 
   return {
     router,
@@ -108,6 +111,7 @@ export function createGateway(o = {}) {
     intents,
     watcher,
     webhooks,
+    keys,
     publicUrl,
     dashboardUrl: `${publicUrl}/dashboard`,
     checkoutUrl,

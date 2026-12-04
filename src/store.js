@@ -84,6 +84,18 @@ const SCHEMA = `
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
   );
+
+  -- Scoped merchant API keys (src/keys.js). Only the SHA-256 of the secret is kept.
+  CREATE TABLE IF NOT EXISTS api_keys (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    prefix TEXT NOT NULL,
+    hash TEXT NOT NULL UNIQUE,
+    scopes TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    last_used_at INTEGER,
+    revoked_at INTEGER
+  );
 `
 
 /** [table, column, ddl] added after the first release; applied to databases created before them. */
@@ -187,6 +199,13 @@ function rowToEvent(r) {
 
 const jsonWithBigInt = (v) => JSON.stringify(v ?? {}, (_k, x) => (typeof x === 'bigint' ? x.toString() : x))
 
+const iso = (t) => (t === null || t === undefined ? null : new Date(t).toISOString())
+
+function rowToApiKey(r) {
+  if (!r) return null
+  return { id: r.id, name: r.name, prefix: r.prefix, scopes: JSON.parse(r.scopes), createdAt: iso(r.created_at), lastUsedAt: iso(r.last_used_at), revokedAt: iso(r.revoked_at) }
+}
+
 function rowToWebhook(r) {
   if (!r) return null
   return {
@@ -272,6 +291,12 @@ export function openStore(file) {
     paidVolume: db.prepare("SELECT asset, SUM(received_units) AS v FROM intents WHERE status = 'paid' GROUP BY asset"),
     paidSince: db.prepare("SELECT asset, COUNT(*) AS n, SUM(received_units) AS v FROM intents WHERE status = 'paid' AND paid_at >= ? GROUP BY asset"),
     paidDaily: db.prepare("SELECT date(paid_at / 1000, 'unixepoch') AS day, asset, COUNT(*) AS n, SUM(received_units) AS v FROM intents WHERE status = 'paid' AND paid_at >= ? GROUP BY day, asset"),
+    insertApiKey: db.prepare('INSERT INTO api_keys (id, name, prefix, hash, scopes, created_at) VALUES (@id, @name, @prefix, @hash, @scopes, @created_at)'),
+    getApiKey: db.prepare('SELECT * FROM api_keys WHERE id = ?'),
+    getApiKeyByHash: db.prepare('SELECT * FROM api_keys WHERE hash = ?'),
+    listApiKeys: db.prepare('SELECT * FROM api_keys ORDER BY created_at DESC, id DESC'),
+    touchApiKey: db.prepare('UPDATE api_keys SET last_used_at = ? WHERE id = ?'),
+    revokeApiKey: db.prepare('UPDATE api_keys SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL'),
     getMeta: db.prepare('SELECT value FROM meta WHERE key = ?'),
     setMeta: db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'),
   }
@@ -282,6 +307,14 @@ export function openStore(file) {
     q.setMeta.run('next_address_index', String(next + 1))
     return next
   })
+
+  /** WHERE clause for the list/count filters; params are bound by name. */
+  const intentFilter = ({ status, reference }) => {
+    const clauses = []
+    if (status) clauses.push('status = @status')
+    if (reference) clauses.push('reference = @reference')
+    return clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''
+  }
 
   function buildUpdate(table, fieldMap, id, patch, idColumn = 'id') {
     const sets = []
@@ -333,15 +366,13 @@ export function openStore(file) {
       buildUpdate('intents', INTENT_FIELDS, id, { ...patch, updatedAt: now })
       return this.getIntent(id)
     },
-    listIntents({ status, limit = 50, offset = 0 } = {}) {
-      const where = status ? 'WHERE status = @status' : ''
-      return prep(`SELECT * FROM intents ${where} ORDER BY created_at DESC, id DESC LIMIT @limit OFFSET @offset`)
-        .all({ status, limit, offset })
+    listIntents({ status, reference, limit = 50, offset = 0 } = {}) {
+      return prep(`SELECT * FROM intents ${intentFilter({ status, reference })} ORDER BY created_at DESC, id DESC LIMIT @limit OFFSET @offset`)
+        .all({ status, reference, limit, offset })
         .map(rowToIntent)
     },
-    countIntents({ status } = {}) {
-      const where = status ? 'WHERE status = @status' : ''
-      return prep(`SELECT COUNT(*) AS n FROM intents ${where}`).get({ status }).n
+    countIntents({ status, reference } = {}) {
+      return prep(`SELECT COUNT(*) AS n FROM intents ${intentFilter({ status, reference })}`).get({ status, reference }).n
     },
     pendingExpiredBefore: (t) => q.pendingExpiredBefore.all(t).map(rowToIntent),
     activeIntents({ now = Date.now(), expiredGraceMs = 0 } = {}) {
@@ -422,6 +453,17 @@ export function openStore(file) {
         .all({ intentId, limit })
         .map(rowToWebhook)
     },
+
+    // ── api keys ─────────────────────────────────────────────────────────
+    insertApiKey(k) {
+      q.insertApiKey.run({ id: k.id, name: k.name, prefix: k.prefix, hash: k.hash, scopes: JSON.stringify(k.scopes), created_at: k.createdAt })
+      return this.getApiKey(k.id)
+    },
+    getApiKey: (id) => rowToApiKey(q.getApiKey.get(id)),
+    getApiKeyByHash: (hash) => rowToApiKey(q.getApiKeyByHash.get(hash)),
+    listApiKeys: () => q.listApiKeys.all().map(rowToApiKey),
+    touchApiKey: (id, at) => q.touchApiKey.run(at, id),
+    revokeApiKey: (id, at) => q.revokeApiKey.run(at, id),
 
     // ── dashboard ────────────────────────────────────────────────────────
     stats(now = Date.now()) {

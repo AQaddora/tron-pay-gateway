@@ -167,10 +167,11 @@ export function createIntentService({ store, webhooks, now = Date.now, config })
 
     get: (id) => store.getIntent(id),
 
-    list({ status, limit = 50, offset = 0 } = {}) {
+    list({ status, reference, limit = 50, offset = 0 } = {}) {
       const lim = Math.min(Math.max(Number(limit) || 50, 1), 200)
       const off = Math.max(Number(offset) || 0, 0)
-      return { items: store.listIntents({ status, limit: lim, offset: off }), total: store.countIntents({ status }), limit: lim, offset: off }
+      const ref = validateText(reference, 'reference', MAX_REFERENCE_LEN)
+      return { items: store.listIntents({ status, reference: ref, limit: lim, offset: off }), total: store.countIntents({ status, reference: ref }), limit: lim, offset: off }
     },
 
     /** Mark pending intents past their expiry as expired. Returns how many flipped. */

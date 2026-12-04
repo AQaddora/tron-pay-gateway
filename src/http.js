@@ -11,6 +11,7 @@ import { ValidationError } from './intents.js'
 import { intentToJSON, intentToPublicJSON, eventToJSON } from './serialize.js'
 import { fromUnits } from './tron/amount.js'
 import { INTENT_ID_RE, WEBHOOK_ID_RE } from './ids.js'
+import { KEY_ID_RE } from './keys.js'
 
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public')
 const QR_CACHE_MAX = 500
@@ -51,7 +52,7 @@ function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
 }
 
-export function createRouter({ store, client, intents, webhooks, watcher, apiKey, branding, checkoutUrl, log }) {
+export function createRouter({ store, client, intents, webhooks, watcher, keys, apiKey, branding, checkoutUrl, log }) {
   const router = Router()
   const checkoutTemplate = readFileSync(path.join(PUBLIC_DIR, 'checkout.html'), 'utf8')
   const dashboardTemplate = readFileSync(path.join(PUBLIC_DIR, 'dashboard.html'), 'utf8')
@@ -62,12 +63,29 @@ export function createRouter({ store, client, intents, webhooks, watcher, apiKey
     next()
   })
 
+  // The master key (GATEWAY_API_KEY) may do everything; a minted key carries
+  // its scopes (src/keys.js). req.auth tells the handlers which one called.
   const requireKey = (req, _res, next) => {
     const header = req.get('authorization') || ''
     const bearer = header.startsWith('Bearer ') ? header.slice(7).trim() : null
     const given = bearer || req.get('x-api-key')
-    if (!given || !safeEqual(given, apiKey)) return next(new HttpError(401, 'unauthorized', 'missing or invalid API key'))
+    if (!given) return next(new HttpError(401, 'unauthorized', 'missing or invalid API key'))
+    if (safeEqual(given, apiKey)) {
+      req.auth = { master: true, keyId: null, scopes: null }
+      return next()
+    }
+    const scoped = keys.authenticate(given)
+    if (!scoped) return next(new HttpError(401, 'unauthorized', 'missing or invalid API key'))
+    req.auth = { master: false, keyId: scoped.id, scopes: scoped.scopes }
     next()
+  }
+  const requireScope = (scope) => (req, _res, next) => {
+    if (req.auth.master || req.auth.scopes.includes(scope)) return next()
+    next(new HttpError(403, 'insufficient_scope', `this endpoint requires scope ${scope}`))
+  }
+  const requireMaster = (req, _res, next) => {
+    if (req.auth.master) return next()
+    next(new HttpError(403, 'insufficient_scope', 'this endpoint requires the master API key'))
   }
 
   const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next)
@@ -131,40 +149,54 @@ export function createRouter({ store, client, intents, webhooks, watcher, apiKey
   api.use(requireKey)
   api.use(json({ limit: '64kb' }))
 
-  api.post('/payments', (req, res) => {
+  api.post('/payments', requireScope('payments:create'), (req, res) => {
     const intent = intents.create(req.body || {})
-    log('intent created', { id: intent.id, asset: intent.asset, amount: fromUnits(intent.expectedUnits), address: intent.address })
+    log('intent created', { id: intent.id, asset: intent.asset, amount: fromUnits(intent.expectedUnits), address: intent.address, key: req.auth.keyId })
     res.status(201).json(withCheckout(intentToJSON(intent, { client })))
   })
 
-  api.get('/payments', (req, res) => {
-    const { items, total, limit, offset } = intents.list({ status: req.query.status, limit: req.query.limit, offset: req.query.offset })
+  api.get('/payments', requireScope('payments:read'), (req, res) => {
+    const { items, total, limit, offset } = intents.list({ status: req.query.status, reference: req.query.reference, limit: req.query.limit, offset: req.query.offset })
     res.json({ items: items.map((i) => withCheckout(intentToJSON(i, { client }))), total, limit, offset })
   })
 
-  api.get('/payments/:id', loadIntent, (req, res) => {
+  api.get('/payments/:id', requireScope('payments:read'), loadIntent, (req, res) => {
     res.json(withCheckout(intentToJSON(req.intent, { client, payments: store.paymentsForIntent(req.intent.id), events: store.eventsForIntent(req.intent.id) })))
   })
 
-  api.get('/payments/:id/events', loadIntent, (req, res) => {
+  api.get('/payments/:id/events', requireScope('payments:read'), loadIntent, (req, res) => {
     res.json({ items: store.eventsForIntent(req.intent.id).map(eventToJSON) })
   })
 
-  api.get('/payments/:id/webhooks', loadIntent, (req, res) => {
+  api.get('/payments/:id/webhooks', requireScope('webhooks:read'), loadIntent, (req, res) => {
     res.json({ items: store.listWebhooks({ intentId: req.intent.id }) })
   })
 
-  api.get('/webhooks', (req, res) => {
+  api.get('/webhooks', requireScope('webhooks:read'), (req, res) => {
     const limit = Math.min(Math.max(Number(req.query.limit) || 100, 1), 500)
     res.json({ items: store.listWebhooks({ limit }) })
   })
 
-  api.post('/webhooks/:id/redeliver', (req, res, next) => {
+  api.post('/webhooks/:id/redeliver', requireScope('webhooks:redeliver'), (req, res, next) => {
     if (!WEBHOOK_ID_RE.test(req.params.id) || !store.getWebhook(req.params.id)) return next(new HttpError(404, 'not_found', 'webhook not found'))
     res.json(webhooks.redeliver(req.params.id))
   })
 
-  api.get('/stats', (_req, res) => {
+  // Key management is master-only: a minted key can never widen its own reach.
+  api.post('/keys', requireMaster, (req, res) => {
+    const created = keys.create(req.body || {})
+    log('api key created', { id: created.id, name: created.name, scopes: created.scopes })
+    res.status(201).json(created)
+  })
+  api.get('/keys', requireMaster, (_req, res) => res.json({ items: keys.list() }))
+  api.delete('/keys/:id', requireMaster, (req, res, next) => {
+    const revoked = KEY_ID_RE.test(req.params.id) ? keys.revoke(req.params.id) : null
+    if (!revoked) return next(new HttpError(404, 'not_found', 'key not found'))
+    log('api key revoked', { id: revoked.id, name: revoked.name })
+    res.json(revoked)
+  })
+
+  api.get('/stats', requireScope('stats:read'), (_req, res) => {
     const s = store.stats()
     res.json({
       ...s,
