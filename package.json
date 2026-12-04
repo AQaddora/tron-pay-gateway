@@ -18,9 +18,9 @@
   "scripts": {
     "start": "node bin/server.js",
     "dev": "node --watch bin/server.js",
-    "test": "node --test test/",
+    "test": "node --test \"test/*.test.js\"",
     "test:live": "TRON_LIVE=1 node --test test/live.nile.test.js",
-    "test:coverage": "node --test --experimental-test-coverage test/"
+    "test:coverage": "node --test --experimental-test-coverage \"test/*.test.js\""
   },
   "keywords": ["tron", "trc20", "usdt", "trx", "payment", "gateway", "crypto", "checkout", "webhooks"],
   "repository": { "type": "git", "url": "https://github.com/AQaddora/aqaddoura.com", "directory": "gateway" },
