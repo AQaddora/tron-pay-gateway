@@ -6,9 +6,9 @@ Only the latest release on `main` is supported. There is no LTS branch.
 
 ## Reporting a vulnerability
 
-Please report security issues **privately**: use [GitHub's private vulnerability reporting](https://github.com/AQaddora/aqaddoura.com/security/advisories/new) on the repository, or contact the maintainer through the contact form at <https://aqaddoura.com/#contact>. Do not open a public issue or pull request for a security bug.
+Please report security issues **privately** to the maintainer through the contact form at <https://aqaddoura.com/#contact>. Do not open a public issue or pull request for a security bug.
 
-Include what you found, how to reproduce it, and the impact as you understand it. You will get an acknowledgement within 72 hours and a fix or a plan within 14 days for anything that can lose or misattribute funds.
+Include what you found, how to reproduce it, and the impact as you understand it. This is a one-maintainer project: you will get an acknowledgement as soon as possible, and anything that can lose or misattribute funds is fixed first.
 
 ## What is in scope
 
@@ -26,4 +26,4 @@ Include what you found, how to reproduce it, and the impact as you understand it
 
 ## Hardening checklist for operators
 
-Covered in [`docs/DEPLOY.md` → Mainnet checklist](docs/DEPLOY.md#mainnet-checklist): TLS in front, `GATEWAY_MAX_AMOUNT`, 19+ confirmations, a signature-verifying idempotent webhook receiver, a fresh database per network, backups of `data/gateway.db`.
+TLS in front (nginx vhost in [`docs/DEPLOY.md`](docs/DEPLOY.md)), then the [Mainnet checklist](docs/DEPLOY.md#mainnet-checklist): `GATEWAY_MAX_AMOUNT`, 19+ confirmations, a signature-verifying idempotent webhook receiver, a fresh database per network, backups of `data/gateway.db`.

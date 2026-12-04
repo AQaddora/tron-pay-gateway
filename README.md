@@ -96,14 +96,14 @@ TRON finalises a block once ⅔ of the 27 super-representatives have built on it
 ### Order lifecycle
 
 ```
-pending ──(transfer seen)──▶ confirming ──(≥ required confirmations, sum ≥ amount)──▶ paid
-   │                             │
-   │ (expiry, nothing seen)      │ (expired, confirmed sum < amount)
-   ▼                             ▼
-expired ──(paid within 24h grace)──▶ paid (paidLate: true)     underpaid
+pending ──(transfer seen)──▶ confirming ──(confirmed sum ≥ amount)──▶ paid
+   │                             ▲   │
+   │ (expiry, nothing seen)      │   │ (expired, every tx confirmed, 0 < sum < amount)
+   ▼                             │   ▼
+expired ──(late transfer seen)───┘  underpaid
 ```
 
-Every transition except `pending → confirming` is idempotent and fires exactly one webhook. Expired orders keep their address/amount reserved and stay watched for `GATEWAY_EXPIRED_GRACE_HOURS` (default 24) so a slow payer is still credited.
+`paid` and `underpaid` are terminal; every transition fires exactly one webhook. Expired orders keep their address/amount reserved and stay watched for `GATEWAY_EXPIRED_GRACE_HOURS` (default 24), so a slow payer is still credited — `paid` with `paidLate: true` when the transfer landed after expiry.
 
 ---
 
@@ -174,40 +174,15 @@ npm run test:coverage
 npm run dev              # standalone server with --watch
 ```
 
-```
-src/
-├── index.js        createGateway(): wires everything, exports helpers
-├── http.js         Express router: merchant API, public API, checkout, dashboard
-├── intents.js      validation, address/amount assignment, expiry
-├── watcher.js      TronGrid polling, matching, confirmations, settlement
-├── webhooks.js     signing, verification, durable retry dispatcher
-├── store.js        SQLite schema + queries (better-sqlite3)
-├── serialize.js    wire shapes (merchant + public views)
-└── tron/
-    ├── address.js  base58check ⇄ hex, validation
-    ├── hd.js       xpub → per-order address (BIP32 + keccak)
-    ├── amount.js   decimal strings ⇄ integer base units
-    └── client.js   TronGrid HTTP client (TRC-20 + TRX feeds, head block, tx info)
-public/             checkout.html, dashboard.html, gateway.css
-bin/                server.js (standalone), keys.js (xpub helper)
-test/               *.test.js + fixtures captured from Nile
-```
+Layout and the reasons behind it: [`ARCHITECTURE.md`](ARCHITECTURE.md#7-repo-layout-and-the-public-repo).
 
-## Security notes
+## Security
 
-- The server never holds a private key. `hd` needs only an xpub; `static` needs only an address.
-- The merchant API key and webhook secret must be ≥ 16 characters; the gateway refuses to start otherwise. Compare-safe checks are used everywhere.
-- Public endpoints expose only what the checkout page needs (no metadata, no webhook URL) and are rate-limited per IP.
-- Set `GATEWAY_MAX_AMOUNT` to cap accidental "25000 instead of 25" intents.
-- Webhook payloads are signed with a timestamp; verifiers reject anything older than 5 minutes by default.
-- Run behind TLS. The dashboard stores the API key in `sessionStorage` for the tab only.
+The gateway is receive-only: no private key, no hot wallet — `hd` holds an xpub, `static` holds an address. Threat model, secrets and controls: [`ARCHITECTURE.md` §5](ARCHITECTURE.md#5-security-model). Report vulnerabilities privately: [`SECURITY.md`](SECURITY.md).
 
-## Roadmap / not yet
+## Roadmap
 
-- Address-pool strategy (pre-generated addresses without an xpub)
-- Multiple merchants / API keys per instance
-- TRC-20 tokens other than USDT (the client is generic; config is not yet)
-- Refund helpers (require a signing key by design, so they will live in a separate, opt-in module)
+See [`ARCHITECTURE.md` §9](ARCHITECTURE.md#9-later-decided-not-built).
 
 ## License
 
