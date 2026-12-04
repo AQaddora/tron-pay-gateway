@@ -1,5 +1,7 @@
 # tron-pay-gateway
 
+[![gateway CI](https://github.com/AQaddora/aqaddoura.com/actions/workflows/gateway-ci.yml/badge.svg)](https://github.com/AQaddora/aqaddoura.com/actions/workflows/gateway-ci.yml) [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 Self-hosted, open-source payment gateway for **TRON**. Accept **USDT (TRC-20)** and **TRX** on your own server, with no custodian, no KYC middleman and no fees beyond network costs.
 
 - **Payment intents** — your backend asks for "25 USDT for order #1042" and gets back a checkout link.
@@ -154,6 +156,7 @@ app.post('/hooks/tron', express.raw({ type: 'application/json' }), (req, res) =>
 
 ## Reference
 
+- [`ARCHITECTURE.md`](ARCHITECTURE.md) — design record: stack, payment flow, data model, security model, network switch, repo layout, decisions log
 - [`docs/API.md`](docs/API.md) — every endpoint, request and response shape
 - [`docs/WEBHOOKS.md`](docs/WEBHOOKS.md) — events, signature scheme, retry schedule, verification in Node/Python/PHP
 - [`docs/DEPLOY.md`](docs/DEPLOY.md) — systemd + nginx, mainnet checklist, backups, TronGrid keys, running your own node
@@ -161,6 +164,8 @@ app.post('/hooks/tron', express.raw({ type: 'application/json' }), (req, res) =>
 - [`.env.example`](.env.example) — all configuration, documented
 
 ## Development
+
+Contributions welcome — see [`CONTRIBUTING.md`](CONTRIBUTING.md); security reports go through [`SECURITY.md`](SECURITY.md).
 
 ```bash
 npm test                 # unit + HTTP tests (node:test, no network)

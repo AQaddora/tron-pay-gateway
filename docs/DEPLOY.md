@@ -56,6 +56,7 @@ See the README "Use it as a library" section and [`INTEGRATION.md`](INTEGRATION.
 ## Mainnet checklist
 
 - [ ] `TRON_NETWORK=mainnet`
+- [ ] A fresh `GATEWAY_DB_PATH` — never reuse a testnet database (its addresses, HD cursor and amount tags belong to the other chain)
 - [ ] `hd`: `node bin/keys.js check <xpub> 0 <first receive address shown by your wallet>` prints `OK`
 - [ ] `static`: send yourself 1 USDT first and confirm the dashboard sees it
 - [ ] `GATEWAY_REQUIRED_CONFIRMATIONS=19` (or more for very large tickets)
