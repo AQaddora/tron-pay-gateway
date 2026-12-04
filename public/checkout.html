@@ -205,9 +205,10 @@
     $('addr').textContent = data.address
     $('desc').textContent = data.description || (data.reference ? `Order ${data.reference}` : '')
     $('networkBadge').textContent = data.asset === 'USDT' ? `TRON · TRC-20${data.network !== 'mainnet' ? ' · ' + data.network : ''}` : `TRON · TRX${data.network !== 'mainnet' ? ' · ' + data.network : ''}`
+    const net = data.asset === 'USDT' ? 'USDT on the <strong>TRON (TRC-20)</strong> network' : 'native <strong>TRX</strong> on the TRON network (not a TRC-20 token)'
     $('note').innerHTML = data.exactAmountRequired
-      ? `Send <strong>exactly ${data.amount} ${data.asset}</strong> on the <strong>TRON (TRC-20)</strong> network. The amount identifies your order — a different amount cannot be matched automatically.`
-      : `Send <strong>${data.amount} ${data.asset}</strong> on the <strong>TRON (TRC-20)</strong> network to the address above. Partial transfers are added together.`
+      ? `Send <strong>exactly ${data.amount}</strong> ${net}. The amount identifies your order — a different amount cannot be matched automatically.`
+      : `Send <strong>${data.amount}</strong> ${net} to the address above. Partial transfers are added together.`
     if (data.successUrl) { $('successLink').href = data.successUrl; $('successLink').hidden = false }
     if (data.cancelUrl) { $('cancelLink').href = data.cancelUrl; $('cancelLink').hidden = false }
 

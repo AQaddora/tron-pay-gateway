@@ -33,7 +33,9 @@ export class TronClientError extends Error {
 }
 
 const PAGE_SIZE = 200
-const MAX_PAGES = 5
+// Hard cap on pages per query. Hitting it throws (rather than silently
+// truncating) so the watcher reports an error instead of missing a payment.
+const MAX_PAGES = 25
 
 export class TronClient {
   /**
@@ -89,7 +91,10 @@ export class TronClient {
   async #paginate(firstUrl) {
     const rows = []
     let url = firstUrl
-    for (let page = 0; url && page < MAX_PAGES; page++) {
+    for (let page = 0; url; page++) {
+      if (page >= MAX_PAGES) {
+        throw new TronClientError(`tron query exceeded ${MAX_PAGES * PAGE_SIZE} rows; narrow the window or use a dedicated address`, { url })
+      }
       const json = await this.#request(url)
       if (json.success === false) throw new TronClientError(`tron api error: ${json.error || 'unknown'}`, { url })
       rows.push(...(json.data || []))

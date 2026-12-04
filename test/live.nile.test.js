@@ -34,9 +34,9 @@ test('nile: watcher replays the historical transfer and marks the intent paid', 
   const events = []
   const webhooks = { enqueue: (i, e) => events.push(e), deliverDue: async () => ({}) }
   let now = TX_TS - 60_000 // "create" the order a minute before the real payment
-  const intents = createIntentService({ store, webhooks, now: () => now, config: { strategy: 'static', address: ADDR, requiredConfirmations: 19, expiryMinutes: 30 } })
+  const intents = createIntentService({ store, webhooks, now: () => now, config: { strategy: 'static', address: ADDR, requiredConfirmations: 19, expiryMinutes: 30, expiredGraceMs: 0 } })
   const pi = intents.create({ amount: '1', asset: 'USDT', reference: 'live-replay' })
-  const watcher = createWatcher({ store, client, intents, webhooks, now: () => now, log: () => {}, config: { expiredGraceMs: 0, timestampSkewMs: 0 } })
+  const watcher = createWatcher({ store, client, intents, webhooks, now: () => now, log: () => {}, config: { timestampSkewMs: 0 } })
   now = TX_TS + 5 * 60_000
   await watcher.tick()
   const got = store.getIntent(pi.id)

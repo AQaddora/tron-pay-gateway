@@ -72,8 +72,11 @@ test('intents: expectedUnitsInUse lists the amounts of open intents per address+
   store.insertIntent(base({ id: 'b', expectedUnits: 10_000_200n, status: 'confirming' }))
   store.insertIntent(base({ id: 'c', expectedUnits: 10_000_300n, status: 'paid' }))
   store.insertIntent(base({ id: 'd', expectedUnits: 10_000_400n, asset: 'TRX' }))
-  const set = store.expectedUnitsInUse('TCtQo98CgmhvnkmNNMN8NF9TSoTUPcBjda', 'USDT')
-  assert.deepEqual([...set].sort(), [10_000_100n, 10_000_200n])
+  store.insertIntent(base({ id: 'e', expectedUnits: 10_000_500n, status: 'expired', expiresAt: NOW - 1000 }))
+  store.insertIntent(base({ id: 'f', expectedUnits: 10_000_600n, status: 'expired', expiresAt: NOW - 10_000_000 }))
+  const set = store.expectedUnitsInUse('TCtQo98CgmhvnkmNNMN8NF9TSoTUPcBjda', 'USDT', { now: NOW, expiredGraceMs: 1_000_000 })
+  assert.deepEqual([...set].sort(), [10_000_100n, 10_000_200n, 10_000_500n])
+  assert.deepEqual([...store.expectedUnitsInUse('TCtQo98CgmhvnkmNNMN8NF9TSoTUPcBjda', 'USDT', { now: NOW })].sort(), [10_000_100n, 10_000_200n])
 })
 
 test('nextAddressIndex increments atomically and persists', () => {

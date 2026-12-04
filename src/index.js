@@ -14,6 +14,7 @@ export { ValidationError } from './intents.js'
 export { toUnits, fromUnits } from './tron/amount.js'
 export { isValidAddress } from './tron/address.js'
 export { deriveAddress, accountXpubFromSeed } from './tron/hd.js'
+export { rateLimit } from './http.js'
 
 const MIN_SECRET_LEN = 16
 
@@ -30,6 +31,7 @@ const MIN_SECRET_LEN = 16
  * @param {string} [o.tronBaseUrl]          custom node URL
  * @param {number} [o.requiredConfirmations=19]
  * @param {number} [o.expiryMinutes=30]
+ * @param {number} [o.expiredGraceMs=86400000] how long expired intents stay watched / reserved
  * @param {string|number} [o.maxAmount]     refuse intents above this amount
  * @param {number} [o.pollIntervalMs=10000]
  * @param {string} [o.publicUrl]            absolute URL where the router is mounted (for checkoutUrl)
@@ -52,9 +54,9 @@ export function createGateway(o = {}) {
     store,
     webhooks,
     now,
-    config: { strategy: o.strategy || 'static', xpub: o.xpub, address: o.address, requiredConfirmations: o.requiredConfirmations, expiryMinutes: o.expiryMinutes, maxAmount: o.maxAmount },
+    config: { strategy: o.strategy || 'static', xpub: o.xpub, address: o.address, requiredConfirmations: o.requiredConfirmations, expiryMinutes: o.expiryMinutes, expiredGraceMs: o.expiredGraceMs, maxAmount: o.maxAmount },
   })
-  const watcher = createWatcher({ store, client, intents, webhooks, now, log, config: { pollIntervalMs: o.pollIntervalMs, expiredGraceMs: o.expiredGraceMs } })
+  const watcher = createWatcher({ store, client, intents, webhooks, now, log, config: { pollIntervalMs: o.pollIntervalMs } })
 
   const publicUrl = (o.publicUrl || '').replace(/\/$/, '')
   const checkoutUrl = (id) => `${publicUrl}/pay/${id}`

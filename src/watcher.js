@@ -10,14 +10,14 @@
 
 const DEFAULTS = {
   pollIntervalMs: 10_000,
-  /** keep watching expired intents this long so late payments still complete */
-  expiredGraceMs: 24 * 60 * 60_000,
   /** tolerate clocks/blocks slightly behind the order creation time */
   timestampSkewMs: 10 * 60_000,
 }
 
 export function createWatcher({ store, client, intents, webhooks, now = Date.now, log = console.log, config = {} }) {
-  const cfg = { ...DEFAULTS, ...config }
+  // Expired intents stay watched (and keep their amount tag reserved) for the
+  // grace window configured on the intent service, so both sides agree.
+  const cfg = { ...DEFAULTS, expiredGraceMs: intents.config.expiredGraceMs, ...config }
   const stats = { ticks: 0, errors: 0, lastError: null, lastTickAt: null, matched: 0, unmatched: 0 }
   let timer = null
   let inFlight = null
@@ -38,11 +38,14 @@ export function createWatcher({ store, client, intents, webhooks, now = Date.now
   function matchIntent(transfer, candidates) {
     const eligible = candidates.filter((i) => i.status !== 'paid' && i.status !== 'underpaid' && transfer.timestamp >= i.createdAt - cfg.timestampSkewMs)
     if (eligible.length === 0) return null
-    if (eligible[0].strategy === 'static') {
-      return eligible.find((i) => i.expectedUnits === transfer.valueUnits) ?? null
+    // Live orders win over expired ones that happen to share the address/amount.
+    const live = eligible.filter((i) => i.status !== 'expired')
+    const pool = live.length > 0 ? live : eligible
+    if (pool[0].strategy === 'static') {
+      return pool.find((i) => i.expectedUnits === transfer.valueUnits) ?? null
     }
     // hd: the address is unique to one order; if several ever share it, prefer the exact amount, then the oldest.
-    return eligible.find((i) => i.expectedUnits === transfer.valueUnits) ?? eligible[0]
+    return pool.find((i) => i.expectedUnits === transfer.valueUnits) ?? pool[0]
   }
 
   async function resolveBlock(transfer, known) {

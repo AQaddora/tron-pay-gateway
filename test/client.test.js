@@ -115,6 +115,16 @@ test('HTTP errors surface as TronClientError with status', async () => {
   await assert.rejects(client.getHeadBlockNumber(), (err) => err instanceof TronClientError && err.status === 429)
 })
 
+test('pagination follows next links to the end and fails loudly past the hard cap', async () => {
+  let n = 0
+  const endless = fakeFetch([['/transactions/trc20', () => ({ data: [], success: true, meta: { links: { next: `https://nile.trongrid.io/v1/accounts/${ADDR}/transactions/trc20?p=${++n}` } } })]])
+  await assert.rejects(new TronClient({ network: 'nile', fetch: endless }).getTrc20Transfers(ADDR), (err) => err instanceof TronClientError && /exceeded/.test(err.message))
+  let m = 0
+  const seven = fakeFetch([['/transactions/trc20', () => ({ data: [], success: true, meta: ++m < 7 ? { links: { next: `https://nile.trongrid.io/v1/accounts/${ADDR}/transactions/trc20?p=${m}` } } : {} })]])
+  assert.deepEqual(await new TronClient({ network: 'nile', fetch: seven }).getTrc20Transfers(ADDR), [])
+  assert.equal(m, 7)
+})
+
 test('explorer links', () => {
   const c = new TronClient({ network: 'nile', fetch: fakeFetch([]) })
   assert.equal(c.txUrl('abc'), 'https://nile.tronscan.org/#/transaction/abc')

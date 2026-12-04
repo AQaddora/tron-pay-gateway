@@ -29,8 +29,8 @@ function safeEqual(a, b) {
   return ab.length === bb.length && timingSafeEqual(ab, bb)
 }
 
-/** Tiny fixed-window limiter for the unauthenticated endpoints. */
-function rateLimit({ windowMs = 60_000, max = 120 } = {}) {
+/** Tiny fixed-window per-IP limiter for unauthenticated endpoints (also exported for host apps). */
+export function rateLimit({ windowMs = 60_000, max = 120 } = {}) {
   const hits = new Map()
   return (req, res, next) => {
     const now = Date.now()

@@ -49,10 +49,10 @@ function setup({ strategy = 'static', requiredConfirmations = 19, over = {} } = 
   let now = NOW
   const clock = () => now
   const config = strategy === 'static'
-    ? { strategy: 'static', address: STATIC, requiredConfirmations, expiryMinutes: 30, ...over }
-    : { strategy: 'hd', xpub: over.xpub, requiredConfirmations, expiryMinutes: 30, ...over }
+    ? { strategy: 'static', address: STATIC, requiredConfirmations, expiryMinutes: 30, expiredGraceMs: 60 * 60_000, ...over }
+    : { strategy: 'hd', xpub: over.xpub, requiredConfirmations, expiryMinutes: 30, expiredGraceMs: 60 * 60_000, ...over }
   const intents = createIntentService({ store, webhooks, now: clock, config })
-  const watcher = createWatcher({ store, client, intents, webhooks, now: clock, log: () => {}, config: { pollIntervalMs: 1000, expiredGraceMs: 60 * 60_000, timestampSkewMs: 60_000 } })
+  const watcher = createWatcher({ store, client, intents, webhooks, now: clock, log: () => {}, config: { pollIntervalMs: 1000, timestampSkewMs: 60_000 } })
   return { store, events, client, intents, watcher, setNow: (t) => { now = t } }
 }
 
@@ -183,6 +183,24 @@ test('expiry: pending intents expire; late payments within the grace window stil
   client.calls = []
   await watcher.tick()
   assert.deepEqual(client.calls, [])
+})
+
+test('static: a payment is credited to the live order, not an expired one that shared the amount', async () => {
+  const { store, client, intents, watcher, setNow } = setup({ over: { expiredGraceMs: 60 * 60_000 } })
+  const a = intents.create({ amount: '10' })
+  setNow(NOW + 31 * 60_000)
+  await watcher.tick()
+  assert.equal(store.getIntent(a.id).status, 'expired')
+  const b = intents.create({ amount: '10' })
+  assert.notEqual(b.expectedUnits, a.expectedUnits, 'expired amount stays reserved during grace')
+  // even if two intents did share the amount, the live one must win
+  store.updateIntent(b.id, { expectedUnits: a.expectedUnits })
+  client.trc20[STATIC] = [transfer({ txId: '66'.repeat(32), valueUnits: a.expectedUnits, timestamp: NOW + 32 * 60_000 })]
+  client.txInfo['66'.repeat(32)] = { blockNumber: HEAD - 100 }
+  setNow(NOW + 33 * 60_000)
+  await watcher.tick()
+  assert.equal(store.getIntent(b.id).status, 'paid')
+  assert.equal(store.getIntent(a.id).status, 'expired')
 })
 
 test('underpaid: confirmed partial payment on an expired hd intent is flagged and reported once', async () => {

@@ -60,6 +60,8 @@ export function validateConfig(config = {}) {
     address: config.address ?? null,
     requiredConfirmations: Number.isInteger(config.requiredConfirmations) && config.requiredConfirmations > 0 ? config.requiredConfirmations : 19,
     expiryMinutes: Number.isFinite(config.expiryMinutes) && config.expiryMinutes > 0 ? config.expiryMinutes : 30,
+    /** how long an expired intent keeps its address/amount reserved and stays watched for late payments */
+    expiredGraceMs: Number.isFinite(config.expiredGraceMs) && config.expiredGraceMs >= 0 ? config.expiredGraceMs : 24 * 60 * 60_000,
     maxAmountUnits: config.maxAmount !== undefined && config.maxAmount !== null ? toUnits(String(config.maxAmount)) : null,
   }
 }
@@ -74,9 +76,9 @@ export function validateConfig(config = {}) {
 export function createIntentService({ store, webhooks, now = Date.now, config }) {
   const cfg = validateConfig(config)
 
-  function pickExpectedUnits(amountUnits, asset) {
+  function pickExpectedUnits(amountUnits, asset, t) {
     if (cfg.strategy === 'hd') return amountUnits
-    const inUse = store.expectedUnitsInUse(cfg.address, asset)
+    const inUse = store.expectedUnitsInUse(cfg.address, asset, { now: t, expiredGraceMs: cfg.expiredGraceMs })
     if (!inUse.has(amountUnits)) return amountUnits
     // Random small tags read better to customers than sequential ones and keep
     // concurrent orders from guessing each other's amounts.
@@ -119,8 +121,15 @@ export function createIntentService({ store, webhooks, now = Date.now, config })
         throw new ValidationError(`expiresInMinutes must be between 1 and ${MAX_EXPIRY_MINUTES}`, 'expiresInMinutes')
       }
 
+      // Validate everything before consuming an HD index or an amount tag.
+      const reference = validateText(input.reference, 'reference', MAX_REFERENCE_LEN)
+      const description = validateText(input.description, 'description', MAX_DESCRIPTION_LEN)
+      const webhookUrl = validateUrl(input.webhookUrl, 'webhookUrl')
+      const successUrl = validateUrl(input.successUrl, 'successUrl')
+      const cancelUrl = validateUrl(input.cancelUrl, 'cancelUrl')
+
       const t = now()
-      const expectedUnits = pickExpectedUnits(amountUnits, asset)
+      const expectedUnits = pickExpectedUnits(amountUnits, asset, t)
       let address = cfg.address
       let addressIndex = null
       if (cfg.strategy === 'hd') {
@@ -137,12 +146,12 @@ export function createIntentService({ store, webhooks, now = Date.now, config })
         address,
         addressIndex,
         strategy: cfg.strategy,
-        reference: validateText(input.reference, 'reference', MAX_REFERENCE_LEN),
-        description: validateText(input.description, 'description', MAX_DESCRIPTION_LEN),
+        reference,
+        description,
         metadata,
-        webhookUrl: validateUrl(input.webhookUrl, 'webhookUrl'),
-        successUrl: validateUrl(input.successUrl, 'successUrl'),
-        cancelUrl: validateUrl(input.cancelUrl, 'cancelUrl'),
+        webhookUrl,
+        successUrl,
+        cancelUrl,
         requiredConfirmations: cfg.requiredConfirmations,
         createdAt: t,
         expiresAt: t + Math.round(expiresInMinutes * 60_000),

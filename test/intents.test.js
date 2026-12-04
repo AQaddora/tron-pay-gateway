@@ -74,6 +74,18 @@ test('static strategy: unique amount tags are assigned per address+asset while i
   store.updateIntent(a.id, { status: 'paid' })
   const e = svc.create({ amount: '10' })
   assert.equal(e.expectedUnits, 10_000_000n)
+  // an expired intent keeps its amount reserved for the grace window (late payers)
+  store.updateIntent(e.id, { status: 'expired' })
+  const f = svc.create({ amount: '10' })
+  assert.notEqual(f.expectedUnits, 10_000_000n)
+})
+
+test('hd strategy: invalid input does not consume an address index', () => {
+  const { svc, store } = hdService()
+  assert.throws(() => svc.create({ amount: '1', reference: 'x'.repeat(300) }), ValidationError)
+  assert.throws(() => svc.create({ amount: '1', webhookUrl: 'ftp://x' }), ValidationError)
+  assert.equal(svc.create({ amount: '1' }).addressIndex, 0)
+  assert.equal(store.nextAddressIndex(), 1)
 })
 
 test('input validation', () => {

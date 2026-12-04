@@ -204,7 +204,8 @@ export function openStore(file) {
       ORDER BY created_at ASC`),
     expectedInUse: db.prepare(`
       SELECT expected_units FROM intents
-      WHERE address = ? AND asset = ? AND status IN ('pending', 'confirming')`),
+      WHERE address = @address AND asset = @asset
+        AND (status IN ('pending', 'confirming') OR (status = 'expired' AND expires_at > @cutoff))`),
     upsertPayment: db.prepare(`
       INSERT INTO payments (tx_id, intent_id, asset, from_address, to_address, value_units, block_number, block_timestamp, confirmations, confirmed, seen_at)
       VALUES (@tx_id, @intent_id, @asset, @from_address, @to_address, @value_units, @block_number, @block_timestamp, @confirmations, @confirmed, @seen_at)
@@ -294,8 +295,9 @@ export function openStore(file) {
     activeIntents({ now = Date.now(), expiredGraceMs = 0 } = {}) {
       return q.activeIntents.all({ cutoff: now - expiredGraceMs }).map(rowToIntent)
     },
-    expectedUnitsInUse(address, asset) {
-      return new Set(q.expectedInUse.all(address, asset).map((r) => BigInt(r.expected_units)))
+    /** Amounts that could still match an incoming transfer on this address: open intents plus expired ones inside the grace window. */
+    expectedUnitsInUse(address, asset, { now = Date.now(), expiredGraceMs = 0 } = {}) {
+      return new Set(q.expectedInUse.all({ address, asset, cutoff: now - expiredGraceMs }).map((r) => BigInt(r.expected_units)))
     },
     nextAddressIndex,
 
