@@ -54,6 +54,7 @@ button { font: inherit; cursor: pointer; }
 @media (prefers-reduced-motion: reduce) { .chip::before { animation: none !important; } }
 
 .btn {
+  text-decoration: none;
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
   padding: 10px 16px; border-radius: 10px; border: 1px solid var(--border);
   background: var(--card); color: var(--ink); font-weight: 600; font-size: 14px;
