@@ -8,7 +8,7 @@
 //             memo field, so each open order is given a unique amount (the
 //             requested amount plus a tiny tag in the last 4 decimals) and the
 //             customer must pay exactly that.
-import { isIP } from 'node:net'
+import { BlockList, isIP } from 'node:net'
 import { newId, INTENT_STATUSES } from './ids.js'
 import { toUnits, assertAsset } from './tron/amount.js'
 import { isValidAddress } from './tron/address.js'
@@ -33,27 +33,19 @@ const MAX_REFERENCE_LEN = 200
 const MAX_DESCRIPTION_LEN = 500
 const MAX_EXPIRY_MINUTES = 7 * 24 * 60
 
-function isPrivateV4(ip) {
-  const [a, b] = ip.split('.').map(Number)
-  return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
-}
+const PRIVATE = new BlockList()
+for (const [net, bits] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.168.0.0', 16]]) PRIVATE.addSubnet(net, bits)
+PRIVATE.addSubnet('fc00::', 7, 'ipv6')
+PRIVATE.addSubnet('fe80::', 10, 'ipv6')
+PRIVATE.addAddress('::1', 'ipv6')
+PRIVATE.addAddress('::', 'ipv6')
 
-/** Loopback, private, link-local, unspecified or `localhost` — as a URL hostname (IPv6 in brackets, as the URL parser serialises it). */
+/** Loopback, private, link-local, unspecified (IPv4-mapped IPv6 included) or `localhost` — as a URL hostname, brackets and all. */
 export function isPrivateHost(hostname) {
-  const host = String(hostname).replace(/^\[|\]$/g, '').toLowerCase()
+  const host = String(hostname).replace(/^\[|\]$/g, '').replace(/\.$/, '').toLowerCase() // the URL parser keeps a trailing dot: localhost. is localhost
   if (host === 'localhost' || host.endsWith('.localhost')) return true
   const version = isIP(host)
-  if (version === 4) return isPrivateV4(host)
-  if (version !== 6) return false
-  if (host === '::1' || host === '::') return true
-  if (host.startsWith('::ffff:')) {
-    // IPv4-mapped: the URL parser writes the tail as two hex groups (::ffff:7f00:1); a dotted tail is accepted too.
-    const tail = host.slice(7)
-    if (isIP(tail) === 4) return isPrivateV4(tail)
-    const [hi, lo] = tail.split(':').map((g) => parseInt(g, 16))
-    return Number.isNaN(hi) || Number.isNaN(lo) || isPrivateV4(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`)
-  }
-  return /^f[cd]/.test(host) || /^fe[89ab]/.test(host)
+  return version !== 0 && PRIVATE.check(host, version === 4 ? 'ipv4' : 'ipv6')
 }
 
 function validateUrl(value, field, { allowPrivate = true } = {}) {

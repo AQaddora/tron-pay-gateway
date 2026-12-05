@@ -19,12 +19,8 @@ export const EVENTS = ['payment.confirming', 'payment.paid', 'payment.underpaid'
 
 /** A webhook URL as it may appear in a log line: origin and path only — merchants put tokens in the query string. */
 export function redactUrl(url) {
-  try {
-    const u = new URL(url)
-    return `${u.origin}${u.pathname}`
-  } catch {
-    return '[invalid url]'
-  }
+  const { origin, pathname } = new URL(url)
+  return origin + pathname
 }
 
 function hmac(secret, timestamp, body) {

@@ -84,7 +84,7 @@ All come from the environment; `.env` is git-ignored and `.env.example` holds pl
 - `webhookUrl` must be `http(s)` and, on mainnet, must not resolve literally to a loopback, private or link-local address (`GATEWAY_ALLOW_PRIVATE_WEBHOOK_URLS` overrides); deliveries never follow redirects; logs show the endpoint without its query string. A stolen `payments:create` key therefore cannot aim signed POSTs at the host's own network. Public hostnames that resolve to private addresses are not checked (no DNS at validation time); a multi-tenant mode would need a per-key allowlist (*later*).
 - Inbound replay on the merchant side: timestamp tolerance (5 min) plus the stable `x-tron-gateway-delivery` id for idempotency.
 - Chain data is trusted from the configured node; a merchant who distrusts TronGrid runs java-tron and sets `TRON_BASE_URL`. Confirmations, not "seen", gate `paid`.
-- TLS in front (nginx in `docs/DEPLOY.md`); without it the API key is on the wire. `GATEWAY_TRUST_PROXY` must match the proxy chain or `X-Forwarded-For` can be spoofed past the per-IP limits. Seven runtime dependencies, pinned by lockfile; CI pins actions to commit SHAs, runs gitleaks over the full history and `npm audit` on every push.
+- TLS in front (nginx in `docs/DEPLOY.md`); without it the API key is on the wire, and with `GATEWAY_TRUST_PROXY` wrong the per-IP limits key on a spoofable address. Seven runtime dependencies, pinned by lockfile; CI pins actions to commit SHAs and runs gitleaks and `npm audit`.
 
 Disclosure policy: [`SECURITY.md`](SECURITY.md). Release review with every finding: [`docs/SECURITY_REVIEW.md`](docs/SECURITY_REVIEW.md).
 

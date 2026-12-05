@@ -10,8 +10,8 @@ import { createRouter } from './http.js'
 import { createKeyService } from './keys.js'
 
 export { TronClient, NETWORKS } from './tron/client.js'
-export { verifySignature, signPayload, redactUrl } from './webhooks.js'
-export { ValidationError, ID_TOKEN, isPrivateHost } from './intents.js'
+export { verifySignature, signPayload } from './webhooks.js'
+export { ValidationError, ID_TOKEN } from './intents.js'
 export { toUnits, fromUnits } from './tron/amount.js'
 export { isValidAddress } from './tron/address.js'
 export { deriveAddress, accountXpubFromSeed } from './tron/hd.js'
@@ -24,11 +24,10 @@ const MIN_SECRET_LEN = 16
 /** `openssl rand -hex 24` gives 48; anything under this is accepted but called out at startup. */
 const RECOMMENDED_SECRET_LEN = 32
 
-/** Express `trust proxy` value from GATEWAY_TRUST_PROXY: a hop count, `false`, or one of Express's named presets. Default: one proxy (docs/DEPLOY.md). */
+/** Express `trust proxy` value from GATEWAY_TRUST_PROXY: a hop count, `false`, or one of Express's named presets. Default: one proxy (docs/DEPLOY.md). Used by bin/server.js. */
 export function trustProxyFromEnv(value) {
   if (value === undefined || value === '') return 1
   if (value === 'false') return false
-  if (value === 'true') return true
   return /^\d+$/.test(value) ? Number(value) : value
 }
 
@@ -42,7 +41,13 @@ export function trustProxyFromEnv(value) {
  */
 export function optionsFromEnv(env = process.env, { root = process.cwd(), mount = '', port = env.PORT || 3100 } = {}) {
   const num = (v, d) => (v === undefined || v === '' ? d : Number(v))
-  const flag = (v) => (v === undefined || v === '' ? undefined : v === 'true')
+  const flag = (name) => {
+    const v = env[name]
+    if (v === undefined || v === '') return undefined
+    if (['true', '1', 'yes'].includes(v)) return true
+    if (['false', '0', 'no'].includes(v)) return false
+    throw new Error(`gateway: ${name} must be true or false, got "${v}"`)
+  }
   const prefix = mount === '/' ? '' : mount
   return {
     dbPath: env.GATEWAY_DB_PATH || `${root}/data/gateway.db`,
@@ -59,9 +64,7 @@ export function optionsFromEnv(env = process.env, { root = process.cwd(), mount 
     expiredGraceMs: num(env.GATEWAY_EXPIRED_GRACE_HOURS, 24) * 3_600_000,
     maxAmount: env.GATEWAY_MAX_AMOUNT || undefined,
     pollIntervalMs: num(env.GATEWAY_POLL_INTERVAL_MS, 10_000),
-    allowPrivateWebhookUrls: flag(env.GATEWAY_ALLOW_PRIVATE_WEBHOOK_URLS),
-    /** consumed by bin/server.js (`app.set('trust proxy', …)`), not by createGateway */
-    trustProxy: trustProxyFromEnv(env.GATEWAY_TRUST_PROXY),
+    allowPrivateWebhookUrls: flag('GATEWAY_ALLOW_PRIVATE_WEBHOOK_URLS'),
     publicUrl: env.GATEWAY_PUBLIC_URL || `http://localhost:${port}${prefix}`,
     branding: {
       name: env.GATEWAY_BRAND_NAME || 'TRON Pay',

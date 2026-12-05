@@ -1,15 +1,8 @@
 # Security policy
 
-This gateway moves other people's money. Reports are read first and fixed first. Thank you for taking the time.
-
 ## Supported versions
 
-| version | supported |
-| --- | --- |
-| latest `0.x` release on `main` | yes |
-| anything older | no — upgrade, there is no LTS branch |
-
-Pull, `npm ci`, restart. Schema changes are applied on startup ([`docs/DEPLOY.md`](docs/DEPLOY.md#upgrades)).
+Only the latest `0.x` release on `main` is supported; there is no LTS branch. Upgrading is pull, `npm ci`, restart ([`docs/DEPLOY.md`](docs/DEPLOY.md#upgrades)).
 
 ## Reporting a vulnerability
 
@@ -32,7 +25,7 @@ Please do **not** test against a gateway you do not operate, and do not send rea
 
 ## What happens next
 
-This is a one-maintainer project; the timeline below is a commitment, not a boilerplate.
+This is a one-maintainer project. Targets:
 
 | step | target |
 | --- | --- |
@@ -67,15 +60,8 @@ Good-faith research against **your own** gateway instance, within the scope belo
 - Running without TLS, with secrets shorter than the enforced minimum, with `GATEWAY_ALLOW_PRIVATE_WEBHOOK_URLS=true` on mainnet, or with a shared anonymous TronGrid key.
 - Reports from automated scanners without a demonstrated impact.
 
-## Hardening checklist for operators
+## Hardening for operators
 
-In order of importance:
-
-1. TLS in front of the gateway (nginx vhost in [`docs/DEPLOY.md`](docs/DEPLOY.md)); set `GATEWAY_TRUST_PROXY` to match how many proxies stand in front (default `1`; `false` when clients connect directly, or anyone can spoof `X-Forwarded-For` past the per-IP limits).
-2. Secrets from `openssl rand -hex 24` (the gateway warns below 32 characters). Master key on the gateway host and the operator's machine only; hand stores, dashboards and agents **scoped keys** ([`docs/KEYS.md`](docs/KEYS.md)); revoke keys you no longer need.
-3. Run `bin/keys.js xpub` on an offline machine; the gateway never needs the mnemonic.
-4. The [mainnet checklist](docs/DEPLOY.md#mainnet-checklist): `GATEWAY_MAX_AMOUNT`, 19+ confirmations, a fresh database per network, backups of `data/gateway.db`.
-5. A webhook receiver that verifies the raw body, dedupes on `x-tron-gateway-delivery`, re-fetches the intent and fulfils on `paid` only ([`docs/WEBHOOKS.md`](docs/WEBHOOKS.md)).
-6. Keep `npm audit` clean and `npm ci` from the lockfile; the public repository runs secret scanning and an audit on every push.
+TLS in front and `GATEWAY_TRUST_PROXY` matching your proxy chain, then the [mainnet checklist](docs/DEPLOY.md#mainnet-checklist) in `docs/DEPLOY.md`; scoped keys for everything that is not the operator ([`docs/KEYS.md`](docs/KEYS.md)); a webhook receiver that verifies, dedupes, re-fetches and fulfils on `paid` only ([`docs/WEBHOOKS.md`](docs/WEBHOOKS.md)). `bin/keys.js xpub` belongs on an offline machine.
 
 The review that produced these defaults, with every finding and its status, is in [`docs/SECURITY_REVIEW.md`](docs/SECURITY_REVIEW.md).

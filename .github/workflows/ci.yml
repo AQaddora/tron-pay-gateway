@@ -3,8 +3,9 @@
 # monorepo this nested file is inert; GitHub only reads .github/ at the root.
 # Unit tests never touch the network; the read-only Nile replay runs on a
 # schedule and on demand only, so a TronGrid hiccup can never block a merge.
-# Actions are pinned to commit SHAs (Dependabot bumps them); `secrets` and
-# `audit` run on every push and pull request.
+# Actions are pinned to commit SHAs (Dependabot bumps them); `secrets` runs on
+# every event (the weekly schedule scans the whole history), `audit` on every
+# push and pull request.
 name: ci
 
 on:
@@ -25,13 +26,12 @@ concurrency:
 
 jobs:
   secrets:
-    name: no secrets in the history
-    if: github.event_name != 'schedule'
+    name: no secrets in the commits (whole history on the weekly run)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0 # gitleaks scans every commit, not just the tip
+          fetch-depth: 0 # the action scans the pushed / PR commits, and the whole history on schedule or dispatch
       - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -68,9 +68,7 @@ jobs:
       - name: SDK type declarations match a TypeScript consumer
         run: npm run typecheck
       - name: package is publishable and ships no secrets or data
-        run: |
-          npm pack --dry-run --json > /tmp/pack.json
-          node -e 'const f=require("/tmp/pack.json")[0].files.map(x=>x.path); const bad=f.filter(p=>/(^|\/)\.env$|\.db|^test\/|node_modules/.test(p)); if(bad.length){console.error("unexpected files in the tarball:",bad);process.exit(1)}; console.log(f.length,"files")'
+        run: npm run check:pack
 
   mcp:
     name: MCP server (mcp/)

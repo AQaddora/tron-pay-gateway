@@ -23,18 +23,19 @@ test('signPayload / verifySignature round-trip, tolerance and tamper detection',
   assert.equal(verifySignature({ secret: SECRET, header: undefined, body, now: NOW }), false)
 })
 
-function dispatcher(responses) {
+function dispatcher(responses, { intent: row = intent, ...opts } = {}) {
   const store = openStore(':memory:')
-  store.insertIntent({ ...intent })
+  store.insertIntent({ ...row })
   const calls = []
+  const logs = []
   const fetch = async (url, init) => {
     calls.push({ url, init })
     const next = responses.shift()
     if (next instanceof Error) throw next
     return new Response('', { status: next })
   }
-  const d = new WebhookDispatcher({ store, secret: SECRET, fetch, now: () => NOW })
-  return { store, d, calls }
+  const d = new WebhookDispatcher({ store, secret: SECRET, fetch, now: () => NOW, log: (msg, meta) => logs.push({ msg, meta }), ...opts })
+  return { store, d, calls, logs }
 }
 
 test('enqueue builds a signed, well-formed event and deliverDue marks it delivered on 2xx', async () => {
@@ -134,11 +135,8 @@ test('deliveries never follow redirects: a 3xx answer is a failed attempt, not a
 })
 
 test('log lines name the webhook endpoint without its query string', async () => {
-  const store = openStore(':memory:')
   const secretUrl = 'https://merchant.test/hook?token=do-not-log-me'
-  store.insertIntent({ ...intent, webhookUrl: secretUrl })
-  const logs = []
-  const d = new WebhookDispatcher({ store, secret: SECRET, fetch: async () => new Response('', { status: 500 }), now: () => NOW, maxAttempts: 1, log: (msg, meta) => logs.push({ msg, meta }) })
+  const { store, d, logs } = dispatcher([500], { intent: { ...intent, webhookUrl: secretUrl }, maxAttempts: 1 })
   d.enqueue({ ...intent, webhookUrl: secretUrl }, 'payment.paid')
   await d.deliverDue()
   assert.equal(logs.length, 1)

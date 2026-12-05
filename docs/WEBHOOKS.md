@@ -2,7 +2,7 @@
 
 Set `webhookUrl` when creating a payment. The gateway POSTs a JSON event to it for each status change and retries until your endpoint answers 2xx.
 
-The URL must be `http(s)`. **On mainnet it must not point at a loopback, private or link-local address** (`127.0.0.1`, `localhost`, `10/8`, `172.16/12`, `192.168/16`, `169.254/16`, `::1`, `fc00::/7`, `fe80::/10` and their IPv4-mapped forms): whoever holds a `payments:create` key would otherwise be able to make the gateway probe the host's own network. Testnets allow such targets so a store on `localhost` can be developed against a local gateway; `GATEWAY_ALLOW_PRIVATE_WEBHOOK_URLS=true|false` forces the policy either way (for example a mainnet gateway and store on one box, talking over loopback). Deliveries **never follow redirects**: a `3xx` answer is a failed attempt like any other.
+The URL must be `http(s)`. **On mainnet it must not point at a loopback, private or link-local address** (`localhost` and `*.localhost`, `0/8`, `10/8`, `100.64/10`, `127/8`, `169.254/16`, `172.16/12`, `192.168/16`, `::`, `::1`, `fc00::/7`, `fe80::/10` and the IPv4-mapped forms of the IPv4 ranges): whoever holds a `payments:create` key would otherwise be able to make the gateway probe the host's own network. Testnets allow such targets so a store on `localhost` can be developed against a local gateway; `GATEWAY_ALLOW_PRIVATE_WEBHOOK_URLS=true|false` forces the policy either way (for example a mainnet gateway and store on one box, talking over loopback). Deliveries **never follow redirects**: a `3xx` answer is a failed attempt like any other.
 
 ## Events
 

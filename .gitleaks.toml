@@ -1,5 +1,5 @@
-# gitleaks configuration for the public repository (and, as a copy at the
-# monorepo root, for aqaddoura.com). Default rules plus an allowlist for the
+# gitleaks configuration for the public repository; the monorepo's workflow
+# points GITLEAKS_CONFIG at this same file. Default rules plus an allowlist for the
 # placeholder secrets the test suites use: they are documented fixtures, valid
 # nowhere, and gitleaks' generic-api-key rule flags them on entropy alone.
 # Anything that does not match these exact shapes is still reported.

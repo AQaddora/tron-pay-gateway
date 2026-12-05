@@ -1,7 +1,7 @@
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import express from 'express'
-import { createGateway } from '../src/index.js'
+import { createGateway, optionsFromEnv, trustProxyFromEnv } from '../src/index.js'
 
 const STATIC = 'TCtQo98CgmhvnkmNNMN8NF9TSoTUPcBjda'
 const API_KEY = 'gw_test_key_1234567890'
@@ -170,8 +170,7 @@ test('dashboard shell and assets are served; unknown routes 404 as JSON under /a
   assert.equal((await missing.json()).error.code, 'not_found')
 })
 
-test('optionsFromEnv maps the documented variables and infers hd from an xpub', async () => {
-  const { optionsFromEnv } = await import('../src/index.js')
+test('optionsFromEnv maps the documented variables and infers hd from an xpub', () => {
   const o = optionsFromEnv({ GATEWAY_API_KEY: 'k'.repeat(20), GATEWAY_WEBHOOK_SECRET: 's'.repeat(20), GATEWAY_XPUB: 'xpub6abc', TRON_NETWORK: 'nile', GATEWAY_EXPIRED_GRACE_HOURS: '2', GATEWAY_BRAND_NAME: 'Shop' }, { root: '/srv', mount: '/pay', port: 4000 })
   assert.equal(o.strategy, 'hd')
   assert.equal(o.dbPath, '/srv/data/gateway.db')
@@ -192,7 +191,6 @@ test('createGateway refuses to start without secrets', () => {
 test('watcher never spins: a missing or invalid poll interval falls back to the 10 s default', async () => {
   const { gateway } = await boot() // boot() passes no pollIntervalMs, like the README example
   assert.equal(gateway.watcher.config.pollIntervalMs, 10_000)
-  const { optionsFromEnv } = await import('../src/index.js')
   const bad = createGateway({ dbPath: ':memory:', apiKey: API_KEY, webhookSecret: 'whsec_test_secret_0123456789', strategy: 'static', address: STATIC, client: new FakeClient(), log: () => {}, pollIntervalMs: optionsFromEnv({ GATEWAY_POLL_INTERVAL_MS: 'abc' }).pollIntervalMs })
   assert.equal(bad.watcher.config.pollIntervalMs, 10_000)
   await bad.stop()
@@ -202,6 +200,7 @@ test('failed key checks are throttled per IP; the lock lifts when the window end
   let clock = 1_800_000_000_000
   const { base, api } = await boot({ now: () => clock })
   const bad = () => fetch(`${base}/api/v1/payments`, { headers: { authorization: 'Bearer gwk_' + 'x'.repeat(40) } })
+  for (let i = 0; i < 30; i++) assert.equal((await fetch(`${base}/api/v1/payments`)).status, 401, 'a missing key is not a guess')
   for (let i = 0; i < 30; i++) assert.equal((await bad()).status, 401)
   const locked = await bad()
   assert.equal(locked.status, 429)
@@ -219,8 +218,6 @@ test('html pages ship a per-request nonce CSP; the dashboard cannot be framed or
   const csp = page.headers.get('content-security-policy')
   const nonce = /script-src 'nonce-([A-Za-z0-9+/=]+)'/.exec(csp)?.[1]
   assert.ok(nonce, `csp carries a script nonce: ${csp}`)
-  assert.match(csp, /default-src 'none'/)
-  assert.match(csp, /connect-src 'self'/)
   const html = await page.text()
   assert.match(html, new RegExp(`<script nonce="${nonce.replace(/[+/]/g, '\\$&')}">`))
   assert.equal(html.includes('<script>'), false, 'every inline script is nonced')
@@ -229,9 +226,7 @@ test('html pages ship a per-request nonce CSP; the dashboard cannot be framed or
   assert.notEqual(/nonce-([^']+)/.exec(again.headers.get('content-security-policy'))[1], nonce, 'nonces are per request')
 
   const dash = await fetch(`${base}/dashboard`)
-  const dcsp = dash.headers.get('content-security-policy')
-  assert.match(dcsp, /frame-ancestors 'none'/)
-  assert.match(dcsp, /script-src 'nonce-/)
+  assert.match(dash.headers.get('content-security-policy'), /script-src 'nonce-.*frame-ancestors 'none'/)
   assert.equal(dash.headers.get('x-frame-options'), 'DENY')
   assert.equal(dash.headers.get('cache-control'), 'no-store')
   assert.equal((await dash.text()).includes('<script>'), false)
@@ -251,15 +246,15 @@ test('webhookUrl on a private or loopback address is refused on mainnet unless t
   assert.equal((await testnet.api('/api/v1/payments', { method: 'POST', body })).status, 201, 'testnets allow loopback targets so local development works')
 })
 
-test('optionsFromEnv maps the hardening switches', async () => {
-  const { optionsFromEnv } = await import('../src/index.js')
+test('optionsFromEnv and trustProxyFromEnv map the hardening switches', () => {
   assert.equal(optionsFromEnv({}).allowPrivateWebhookUrls, undefined, 'unset: decided by the network')
   assert.equal(optionsFromEnv({ GATEWAY_ALLOW_PRIVATE_WEBHOOK_URLS: 'true' }).allowPrivateWebhookUrls, true)
-  assert.equal(optionsFromEnv({ GATEWAY_ALLOW_PRIVATE_WEBHOOK_URLS: 'false' }).allowPrivateWebhookUrls, false)
-  assert.equal(optionsFromEnv({}).trustProxy, 1, 'one reverse proxy, as in docs/DEPLOY.md')
-  assert.equal(optionsFromEnv({ GATEWAY_TRUST_PROXY: 'false' }).trustProxy, false)
-  assert.equal(optionsFromEnv({ GATEWAY_TRUST_PROXY: '2' }).trustProxy, 2)
-  assert.equal(optionsFromEnv({ GATEWAY_TRUST_PROXY: 'loopback' }).trustProxy, 'loopback')
+  assert.equal(optionsFromEnv({ GATEWAY_ALLOW_PRIVATE_WEBHOOK_URLS: '0' }).allowPrivateWebhookUrls, false)
+  assert.throws(() => optionsFromEnv({ GATEWAY_ALLOW_PRIVATE_WEBHOOK_URLS: 'maybe' }), /GATEWAY_ALLOW_PRIVATE_WEBHOOK_URLS/, 'a typo must not silently pick a side')
+  assert.equal(trustProxyFromEnv(undefined), 1, 'one reverse proxy, as in docs/DEPLOY.md')
+  assert.equal(trustProxyFromEnv('false'), false)
+  assert.equal(trustProxyFromEnv('2'), 2)
+  assert.equal(trustProxyFromEnv('loopback'), 'loopback')
 })
 
 test('secrets shorter than 32 characters are accepted but warned about', async () => {

@@ -44,7 +44,13 @@ function windowCounter({ windowMs, max, now = Date.now }) {
     }
     return e
   }
-  return { hit: (key) => ++entry(key).count > max, blocked: (key) => entry(key).count >= max }
+  return {
+    hit: (key) => ++entry(key).count > max,
+    blocked: (key) => {
+      const e = hits.get(key)
+      return Boolean(e) && e.resetAt > now() && e.count >= max
+    },
+  }
 }
 
 /** Tiny fixed-window per-IP limiter for unauthenticated endpoints (also exported for host apps). */
@@ -62,7 +68,7 @@ const AUTH_FAILURE_MAX = 30
 // Pages: every inline <script> gets a per-request nonce, so an injected script would need
 // to guess it; styles stay inline (the pages have no stylesheet build step); images may
 // come from the gateway (QR) or any https URL (the merchant's logo).
-const CSP = "default-src 'none'; script-src 'nonce-%NONCE%'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; base-uri 'none'; form-action 'none'"
+const csp = (nonce) => `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http:; connect-src 'self'; base-uri 'none'; form-action 'none'`
 
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
@@ -87,13 +93,13 @@ export function createRouter({ store, client, intents, webhooks, watcher, keys, 
     const header = req.get('authorization') || ''
     const bearer = header.startsWith('Bearer ') ? header.slice(7).trim() : null
     const given = bearer || req.get('x-api-key')
-    const scoped = given && !safeEqual(given, apiKey) ? keys.authenticate(given) : null
     if (given && safeEqual(given, apiKey)) {
       req.auth = { master: true, keyId: null, scopes: null }
       return next()
     }
+    const scoped = given ? keys.authenticate(given) : null
     if (!scoped) {
-      authFailures.hit(req.ip)
+      if (given) authFailures.hit(req.ip) // a missing key is a client without credentials, not a guess
       return next(new HttpError(401, 'unauthorized', 'missing or invalid API key'))
     }
     req.auth = { master: false, keyId: scoped.id, scopes: scoped.scopes }
@@ -115,18 +121,22 @@ export function createRouter({ store, client, intents, webhooks, watcher, keys, 
     req.intent = INTENT_ID_RE.test(req.params.id) ? store.getIntent(req.params.id) : null
     next(req.intent ? undefined : new HttpError(404, 'not_found', 'payment not found'))
   }
-  // QR depends only on the address; with the static strategy that is one SVG for every order.
   /** Render a page template: nonce every inline script, escape every placeholder, send the CSP. */
-  const sendPage = (res, template, placeholders, { frameAncestors } = {}) => {
+  const sendPage = (res, template, placeholders, { noFrame = false } = {}) => {
     const nonce = randomBytes(16).toString('base64')
     let html = template.replaceAll('<script>', `<script nonce="${nonce}">`)
     for (const [token, value] of Object.entries(placeholders)) html = html.replaceAll(token, escapeHtml(value))
-    res.setHeader('content-security-policy', CSP.replace('%NONCE%', nonce) + (frameAncestors ? `; frame-ancestors ${frameAncestors}` : ''))
-    if (frameAncestors === "'none'") res.setHeader('x-frame-options', 'DENY')
+    let policy = csp(nonce)
+    if (noFrame) {
+      policy += "; frame-ancestors 'none'"
+      res.setHeader('x-frame-options', 'DENY')
+    }
+    res.setHeader('content-security-policy', policy)
     res.setHeader('content-type', 'text/html; charset=utf-8')
     res.setHeader('cache-control', 'no-store')
     res.send(html)
   }
+  // QR depends only on the address; with the static strategy that is one SVG for every order.
   const qrCache = new Map()
   const qrFor = async (address) => {
     let svg = qrCache.get(address)
@@ -165,7 +175,7 @@ export function createRouter({ store, client, intents, webhooks, watcher, keys, 
 
   // The dashboard holds the API key in the browser: never framed, never cached.
   router.get('/dashboard', (req, res) => {
-    sendPage(res, dashboardTemplate, { __BASE__: req.baseUrl, __BRAND__: branding?.name || 'TRON Pay Gateway' }, { frameAncestors: "'none'" })
+    sendPage(res, dashboardTemplate, { __BASE__: req.baseUrl, __BRAND__: branding?.name || 'TRON Pay Gateway' }, { noFrame: true })
   })
   router.use('/assets', serveStatic(PUBLIC_DIR, { index: false, maxAge: '1h' }))
 

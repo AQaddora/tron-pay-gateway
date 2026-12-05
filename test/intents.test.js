@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { pbkdf2Sync } from 'node:crypto'
 import { openStore } from '../src/store.js'
-import { createIntentService, ValidationError } from '../src/intents.js'
+import { createIntentService, ValidationError, isPrivateHost } from '../src/intents.js'
 import { accountXpubFromSeed, deriveAddress } from '../src/tron/hd.js'
 
 const NOW = 1_800_000_000_000
@@ -149,22 +149,22 @@ test('list: filters are validated for every caller, not only over HTTP', () => {
   assert.equal(intents.list({ status: 'paid', reference: '' }).total, 0)
 })
 
-test('webhookUrl: private, loopback, link-local and localhost targets are refused unless allowPrivateWebhookUrls; redirect URLs are not restricted', () => {
-  const { svc } = staticService()
+test('isPrivateHost: loopback, private, link-local, unspecified, IPv4-mapped and localhost hostnames, as the URL parser hands them over', () => {
   const refused = [
-    'http://127.0.0.1:4100/hook', 'http://10.0.0.5/hook', 'http://192.168.1.1/hook', 'http://172.16.0.1/hook', 'http://172.31.255.255/hook',
-    'http://169.254.169.254/latest/meta-data', 'http://0.0.0.0/hook', 'http://100.64.0.1/hook', 'http://localhost/hook', 'http://api.localhost:3000/hook',
-    'http://[::1]/hook', 'http://[::]/hook', 'http://[fd00::1]/hook', 'http://[fe80::1]/hook', 'http://[::ffff:127.0.0.1]/hook', 'http://[::ffff:7f00:1]/hook', 'http://[::ffff:a00:1]/hook',
+    '127.0.0.1', '10.0.0.5', '192.168.1.1', '172.16.0.1', '172.31.255.255', '169.254.169.254', '0.0.0.0', '100.64.0.1',
+    'localhost', 'api.localhost', 'localhost.', '[::1]', '[::]', '[fd00::1]', '[fe80::1]', '[::ffff:7f00:1]', '[::ffff:a00:1]',
   ]
-  for (const webhookUrl of refused) {
-    assert.throws(() => svc.create({ amount: '1', webhookUrl }), (err) => err instanceof ValidationError && err.field === 'webhookUrl' && /private|loopback/.test(err.message), webhookUrl)
-  }
-  for (const webhookUrl of ['https://merchant.test/hook', 'http://8.8.8.8/hook', 'http://172.32.0.1/hook', 'http://[2001:db8::1]/hook', 'http://[::ffff:808:808]/hook']) {
-    assert.equal(svc.create({ amount: '1', webhookUrl }).webhookUrl, new URL(webhookUrl).toString(), webhookUrl)
-  }
+  for (const host of refused) assert.equal(isPrivateHost(host), true, host)
+  for (const host of ['merchant.test', '8.8.8.8', '172.32.0.1', '[2001:db8::1]', '[::ffff:808:808]']) assert.equal(isPrivateHost(host), false, host)
+  // the parser keeps brackets and a trailing dot, and normalises dotted/hex/decimal IPv4 literals
+  for (const url of ['http://[::FFFF:127.0.0.1]/h', 'http://localhost.:4100/h', 'http://0x7f.0.0.1/h', 'http://2130706433/h', 'http://127.1/h']) assert.equal(isPrivateHost(new URL(url).hostname), true, url)
+})
+
+test('webhookUrl on a private host is refused unless allowPrivateWebhookUrls; successUrl/cancelUrl are not restricted', () => {
+  const { svc } = staticService()
+  assert.throws(() => svc.create({ amount: '1', webhookUrl: 'http://127.0.0.1:4100/hook' }), (err) => err instanceof ValidationError && err.field === 'webhookUrl' && /private or loopback/.test(err.message))
+  assert.equal(svc.create({ amount: '1', webhookUrl: 'https://merchant.test/hook' }).webhookUrl, 'https://merchant.test/hook')
   // The customer's browser follows successUrl/cancelUrl, not the gateway: a merchant testing on a LAN may use them.
   assert.equal(svc.create({ amount: '1', successUrl: 'http://192.168.1.20/thanks', cancelUrl: 'http://localhost:5173/' }).successUrl, 'http://192.168.1.20/thanks')
-
-  const { svc: lax } = staticService({ allowPrivateWebhookUrls: true })
-  for (const webhookUrl of refused) assert.equal(lax.create({ amount: '1', webhookUrl }).webhookUrl, new URL(webhookUrl).toString())
+  assert.equal(staticService({ allowPrivateWebhookUrls: true }).svc.create({ amount: '1', webhookUrl: 'http://127.0.0.1:4100/hook' }).webhookUrl, 'http://127.0.0.1:4100/hook')
 })

@@ -9,7 +9,7 @@ Merchant endpoints under `/api/v1/*` (except `/api/v1/public/*`) require an API 
 ```
 Authorization: Bearer <key>
 ```
-or `X-Api-Key: <key>`. Missing/invalid/revoked → `401 { "error": { "code": "unauthorized" } }`. Thirty wrong keys from one IP within 15 minutes lock that IP out of `/api/v1/*` for the rest of the window: every request, even with the right key, gets `429 { "error": { "code": "rate_limited" } }` until it ends.
+or `X-Api-Key: <key>`. Missing/invalid/revoked → `401 { "error": { "code": "unauthorized" } }`. Thirty wrong (non-empty) keys from one IP within 15 minutes lock that IP out of `/api/v1/*` for the rest of the window: every request from it, even with the right key, gets `429 { "error": { "code": "rate_limited" } }` until it ends — so do not share an egress IP with something that guesses keys.
 
 Two kinds of key work here:
 
@@ -82,7 +82,7 @@ Live orders win over expired ones in the grace window. Once a transfer is credit
   "reference": "order-1042",      // optional, ≤ 200 chars
   "description": "Consulting",    // optional, ≤ 500 chars, shown on checkout
   "metadata": { "email": "…" },   // optional object, ≤ 4 KB, never shown to the customer
-  "webhookUrl": "https://…",      // optional http(s); loopback/private/link-local hosts refused on mainnet (see WEBHOOKS.md)
+  "webhookUrl": "https://…",      // optional http(s); host restrictions in WEBHOOKS.md
   "successUrl": "https://…/thanks?pi={id}", // optional; "{id}" is replaced with the new intent id (also in cancelUrl and reference)
   "cancelUrl": "https://…",       // optional
   "expiresInMinutes": 30          // optional, 1 … 10080

@@ -64,7 +64,7 @@ See the README "Use it as a library" section and [`INTEGRATION.md`](INTEGRATION.
 - [ ] `GATEWAY_REQUIRED_CONFIRMATIONS=19` (or more for very large tickets)
 - [ ] `GATEWAY_MAX_AMOUNT` set to something sane
 - [ ] `GATEWAY_TRUST_PROXY` matches your proxy chain; TLS terminates in front
-- [ ] `GATEWAY_ALLOW_PRIVATE_WEBHOOK_URLS` left unset (mainnet refuses loopback/private webhook targets) unless the store really lives on the same box
+- [ ] `GATEWAY_ALLOW_PRIVATE_WEBHOOK_URLS` left unset unless the store really lives on the same box ([WEBHOOKS.md](WEBHOOKS.md))
 - [ ] Secrets came from `openssl rand -hex 24` (the gateway warns below 32 characters); stores and agents hold scoped keys, not the master key
 - [ ] `TRON_API_KEY` from [trongrid.io](https://www.trongrid.io) — the free anonymous tier is rate-limited and shared
 - [ ] Webhook endpoint verifies signatures and is idempotent
