@@ -14,9 +14,10 @@ const PORT = Number(process.env.PORT || 3100)
 const MOUNT = (process.env.GATEWAY_MOUNT_PATH || '/').replace(/\/$/, '') || '/'
 const PREFIX = MOUNT === '/' ? '' : MOUNT
 
+const options = optionsFromEnv(process.env, { root, mount: MOUNT, port: PORT })
 let gateway
 try {
-  gateway = createGateway(optionsFromEnv(process.env, { root, mount: MOUNT, port: PORT }))
+  gateway = createGateway(options)
 } catch (err) {
   console.error(`[gateway] configuration error: ${err.message}`)
   console.error('[gateway] see .env.example for the required variables')
@@ -24,7 +25,8 @@ try {
 }
 
 const app = express()
-app.set('trust proxy', 1)
+// How many reverse proxies to trust for the client IP (per-IP limits key on it). GATEWAY_TRUST_PROXY, default 1.
+app.set('trust proxy', options.trustProxy)
 app.disable('x-powered-by')
 app.use(MOUNT, gateway.router)
 app.get('/', (_req, res) => res.redirect(`${PREFIX}/dashboard`))

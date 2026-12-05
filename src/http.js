@@ -2,7 +2,7 @@
 // and the static checkout + dashboard pages. Mount it anywhere — every link
 // is built from req.baseUrl so `/`, `/pay` or `/gateway` all work.
 import { Router, json, static as serveStatic } from 'express'
-import { timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
@@ -25,35 +25,50 @@ class HttpError extends Error {
   }
 }
 
+/** Constant-time string compare that leaks neither the content nor the length of either side. */
 function safeEqual(a, b) {
-  const ab = Buffer.from(String(a))
-  const bb = Buffer.from(String(b))
-  return ab.length === bb.length && timingSafeEqual(ab, bb)
+  const digest = (s) => createHash('sha256').update(String(s)).digest()
+  return timingSafeEqual(digest(a), digest(b))
+}
+
+/** Fixed-window counter per key (an IP): `hit` counts and tells whether the limit is passed, `blocked` only looks. */
+function windowCounter({ windowMs, max, now = Date.now }) {
+  const hits = new Map()
+  const entry = (key) => {
+    const t = now()
+    let e = hits.get(key)
+    if (!e || e.resetAt <= t) {
+      e = { count: 0, resetAt: t + windowMs }
+      hits.set(key, e)
+      if (hits.size > 10_000) for (const [k, v] of hits) if (v.resetAt <= t) hits.delete(k)
+    }
+    return e
+  }
+  return { hit: (key) => ++entry(key).count > max, blocked: (key) => entry(key).count >= max }
 }
 
 /** Tiny fixed-window per-IP limiter for unauthenticated endpoints (also exported for host apps). */
-export function rateLimit({ windowMs = 60_000, max = 120 } = {}) {
-  const hits = new Map()
-  return (req, res, next) => {
-    const now = Date.now()
-    const key = req.ip
-    let entry = hits.get(key)
-    if (!entry || entry.resetAt <= now) {
-      entry = { count: 0, resetAt: now + windowMs }
-      hits.set(key, entry)
-      if (hits.size > 10_000) for (const [k, v] of hits) if (v.resetAt <= now) hits.delete(k)
-    }
-    entry.count++
-    if (entry.count > max) return next(new HttpError(429, 'rate_limited', 'too many requests'))
-    next()
-  }
+export function rateLimit({ windowMs = 60_000, max = 120, now } = {}) {
+  const counter = windowCounter({ windowMs, max, now })
+  return (req, _res, next) => next(counter.hit(req.ip) ? new HttpError(429, 'rate_limited', 'too many requests') : undefined)
 }
+
+// Wrong keys are counted per IP; past the limit the IP is locked out of the merchant API
+// for the rest of the window. 206-bit scoped keys cannot be guessed anyway; this is for
+// short or leaked-prefix master keys and for keeping a scanner from hammering the database.
+const AUTH_FAILURE_WINDOW_MS = 15 * 60_000
+const AUTH_FAILURE_MAX = 30
+
+// Pages: every inline <script> gets a per-request nonce, so an injected script would need
+// to guess it; styles stay inline (the pages have no stylesheet build step); images may
+// come from the gateway (QR) or any https URL (the merchant's logo).
+const CSP = "default-src 'none'; script-src 'nonce-%NONCE%'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; base-uri 'none'; form-action 'none'"
 
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c])
 }
 
-export function createRouter({ store, client, intents, webhooks, watcher, keys, apiKey, branding, checkoutUrl, publicUrl, log }) {
+export function createRouter({ store, client, intents, webhooks, watcher, keys, apiKey, branding, checkoutUrl, publicUrl, log, now = Date.now }) {
   const router = Router()
   const checkoutTemplate = readFileSync(path.join(PUBLIC_DIR, 'checkout.html'), 'utf8')
   const dashboardTemplate = readFileSync(path.join(PUBLIC_DIR, 'dashboard.html'), 'utf8')
@@ -66,17 +81,21 @@ export function createRouter({ store, client, intents, webhooks, watcher, keys, 
 
   // The master key (GATEWAY_API_KEY) may do everything; a minted key carries
   // its scopes (src/keys.js). req.auth tells the handlers which one called.
+  const authFailures = windowCounter({ windowMs: AUTH_FAILURE_WINDOW_MS, max: AUTH_FAILURE_MAX, now })
   const requireKey = (req, _res, next) => {
+    if (authFailures.blocked(req.ip)) return next(new HttpError(429, 'rate_limited', 'too many failed authentication attempts; try again later'))
     const header = req.get('authorization') || ''
     const bearer = header.startsWith('Bearer ') ? header.slice(7).trim() : null
     const given = bearer || req.get('x-api-key')
-    if (!given) return next(new HttpError(401, 'unauthorized', 'missing or invalid API key'))
-    if (safeEqual(given, apiKey)) {
+    const scoped = given && !safeEqual(given, apiKey) ? keys.authenticate(given) : null
+    if (given && safeEqual(given, apiKey)) {
       req.auth = { master: true, keyId: null, scopes: null }
       return next()
     }
-    const scoped = keys.authenticate(given)
-    if (!scoped) return next(new HttpError(401, 'unauthorized', 'missing or invalid API key'))
+    if (!scoped) {
+      authFailures.hit(req.ip)
+      return next(new HttpError(401, 'unauthorized', 'missing or invalid API key'))
+    }
     req.auth = { master: false, keyId: scoped.id, scopes: scoped.scopes }
     next()
   }
@@ -97,6 +116,17 @@ export function createRouter({ store, client, intents, webhooks, watcher, keys, 
     next(req.intent ? undefined : new HttpError(404, 'not_found', 'payment not found'))
   }
   // QR depends only on the address; with the static strategy that is one SVG for every order.
+  /** Render a page template: nonce every inline script, escape every placeholder, send the CSP. */
+  const sendPage = (res, template, placeholders, { frameAncestors } = {}) => {
+    const nonce = randomBytes(16).toString('base64')
+    let html = template.replaceAll('<script>', `<script nonce="${nonce}">`)
+    for (const [token, value] of Object.entries(placeholders)) html = html.replaceAll(token, escapeHtml(value))
+    res.setHeader('content-security-policy', CSP.replace('%NONCE%', nonce) + (frameAncestors ? `; frame-ancestors ${frameAncestors}` : ''))
+    if (frameAncestors === "'none'") res.setHeader('x-frame-options', 'DENY')
+    res.setHeader('content-type', 'text/html; charset=utf-8')
+    res.setHeader('cache-control', 'no-store')
+    res.send(html)
+  }
   const qrCache = new Map()
   const qrFor = async (address) => {
     let svg = qrCache.get(address)
@@ -129,19 +159,13 @@ export function createRouter({ store, client, intents, webhooks, watcher, keys, 
   router.get('/pay/:id', publicLimiter, loadIntent, (req, res) => {
     const { intent } = req
     const title = `${fromUnits(intent.expectedUnits)} ${intent.asset} · ${branding?.name || 'Pay with TRON'}`
-    const html = checkoutTemplate
-      .replaceAll('__BASE__', escapeHtml(req.baseUrl))
-      .replaceAll('__INTENT_ID__', escapeHtml(intent.id))
-      .replaceAll('__TITLE__', escapeHtml(title))
-      .replaceAll('__ACCENT__', escapeHtml(branding?.accent || '#e63946'))
-    res.setHeader('content-type', 'text/html; charset=utf-8')
-    res.setHeader('cache-control', 'no-store')
-    res.send(html)
+    // No frame-ancestors: a merchant may embed the checkout in their own page.
+    sendPage(res, checkoutTemplate, { __BASE__: req.baseUrl, __INTENT_ID__: intent.id, __TITLE__: title, __ACCENT__: branding?.accent || '#e63946' })
   })
 
+  // The dashboard holds the API key in the browser: never framed, never cached.
   router.get('/dashboard', (req, res) => {
-    res.setHeader('content-type', 'text/html; charset=utf-8')
-    res.send(dashboardTemplate.replaceAll('__BASE__', escapeHtml(req.baseUrl)).replaceAll('__BRAND__', escapeHtml(branding?.name || 'TRON Pay Gateway')))
+    sendPage(res, dashboardTemplate, { __BASE__: req.baseUrl, __BRAND__: branding?.name || 'TRON Pay Gateway' }, { frameAncestors: "'none'" })
   })
   router.use('/assets', serveStatic(PUBLIC_DIR, { index: false, maxAge: '1h' }))
 

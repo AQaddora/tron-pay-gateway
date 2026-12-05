@@ -124,3 +124,25 @@ test('every backoff step is used: the last retry waits 24 h and the attempt afte
   assert.equal(row.status, 'failed')
   assert.equal(row.attempts, BACKOFF_MS.length + 1)
 })
+
+test('deliveries never follow redirects: a 3xx answer is a failed attempt, not a hop to wherever Location points', async () => {
+  const { store, d, calls } = dispatcher([302])
+  const id = d.enqueue(intent, 'payment.paid')
+  assert.deepEqual(await d.deliverDue(), { delivered: 0, retried: 1, failed: 0 })
+  assert.equal(calls[0].init.redirect, 'manual')
+  assert.equal(store.getWebhook(id).lastStatus, 302)
+})
+
+test('log lines name the webhook endpoint without its query string', async () => {
+  const store = openStore(':memory:')
+  const secretUrl = 'https://merchant.test/hook?token=do-not-log-me'
+  store.insertIntent({ ...intent, webhookUrl: secretUrl })
+  const logs = []
+  const d = new WebhookDispatcher({ store, secret: SECRET, fetch: async () => new Response('', { status: 500 }), now: () => NOW, maxAttempts: 1, log: (msg, meta) => logs.push({ msg, meta }) })
+  d.enqueue({ ...intent, webhookUrl: secretUrl }, 'payment.paid')
+  await d.deliverDue()
+  assert.equal(logs.length, 1)
+  assert.equal(logs[0].meta.url, 'https://merchant.test/hook')
+  assert.equal(JSON.stringify(logs).includes('do-not-log-me'), false)
+  assert.equal(store.getWebhook(store.listWebhooks()[0].id).url, secretUrl, 'the stored delivery keeps the full URL')
+})

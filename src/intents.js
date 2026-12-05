@@ -8,6 +8,7 @@
 //             memo field, so each open order is given a unique amount (the
 //             requested amount plus a tiny tag in the last 4 decimals) and the
 //             customer must pay exactly that.
+import { isIP } from 'node:net'
 import { newId, INTENT_STATUSES } from './ids.js'
 import { toUnits, assertAsset } from './tron/amount.js'
 import { isValidAddress } from './tron/address.js'
@@ -32,7 +33,30 @@ const MAX_REFERENCE_LEN = 200
 const MAX_DESCRIPTION_LEN = 500
 const MAX_EXPIRY_MINUTES = 7 * 24 * 60
 
-function validateUrl(value, field) {
+function isPrivateV4(ip) {
+  const [a, b] = ip.split('.').map(Number)
+  return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
+}
+
+/** Loopback, private, link-local, unspecified or `localhost` — as a URL hostname (IPv6 in brackets, as the URL parser serialises it). */
+export function isPrivateHost(hostname) {
+  const host = String(hostname).replace(/^\[|\]$/g, '').toLowerCase()
+  if (host === 'localhost' || host.endsWith('.localhost')) return true
+  const version = isIP(host)
+  if (version === 4) return isPrivateV4(host)
+  if (version !== 6) return false
+  if (host === '::1' || host === '::') return true
+  if (host.startsWith('::ffff:')) {
+    // IPv4-mapped: the URL parser writes the tail as two hex groups (::ffff:7f00:1); a dotted tail is accepted too.
+    const tail = host.slice(7)
+    if (isIP(tail) === 4) return isPrivateV4(tail)
+    const [hi, lo] = tail.split(':').map((g) => parseInt(g, 16))
+    return Number.isNaN(hi) || Number.isNaN(lo) || isPrivateV4(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`)
+  }
+  return /^f[cd]/.test(host) || /^fe[89ab]/.test(host)
+}
+
+function validateUrl(value, field, { allowPrivate = true } = {}) {
   if (value === undefined || value === null || value === '') return null
   if (typeof value !== 'string') throw new ValidationError(`${field} must be a string`, field)
   let url
@@ -42,6 +66,9 @@ function validateUrl(value, field) {
     throw new ValidationError(`${field} is not a valid URL`, field)
   }
   if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new ValidationError(`${field} must be http(s)`, field)
+  if (!allowPrivate && isPrivateHost(url.hostname)) {
+    throw new ValidationError(`${field} must not point at a private or loopback address (set allowPrivateWebhookUrls / GATEWAY_ALLOW_PRIVATE_WEBHOOK_URLS=true for local development)`, field)
+  }
   return url.toString()
 }
 
@@ -66,6 +93,8 @@ export function validateConfig(config = {}) {
     /** how long an expired intent keeps its address/amount reserved and stays watched for late payments */
     expiredGraceMs: Number.isFinite(config.expiredGraceMs) && config.expiredGraceMs >= 0 ? config.expiredGraceMs : 24 * 60 * 60_000,
     maxAmountUnits: config.maxAmount !== undefined && config.maxAmount !== null ? toUnits(String(config.maxAmount)) : null,
+    /** the gateway POSTs to webhookUrl itself, so a key holder could aim it at the host's own network; off unless the operator says so */
+    allowPrivateWebhookUrls: config.allowPrivateWebhookUrls === true,
   }
 }
 
@@ -132,7 +161,7 @@ export function createIntentService({ store, webhooks, now = Date.now, config })
       const id = newId('pi')
       const reference = validateText(fill(input.reference, id), 'reference', MAX_REFERENCE_LEN)
       const description = validateText(input.description, 'description', MAX_DESCRIPTION_LEN)
-      const webhookUrl = validateUrl(input.webhookUrl, 'webhookUrl')
+      const webhookUrl = validateUrl(input.webhookUrl, 'webhookUrl', { allowPrivate: cfg.allowPrivateWebhookUrls })
       const successUrl = validateUrl(fill(input.successUrl, id), 'successUrl')
       const cancelUrl = validateUrl(fill(input.cancelUrl, id), 'cancelUrl')
 

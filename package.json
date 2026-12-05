@@ -1,6 +1,6 @@
 {
   "name": "tron-pay-gateway",
-  "version": "0.2.0",
+  "version": "0.1.0",
   "description": "Self-hosted, open-source payment gateway for TRON: accept USDT (TRC-20) and TRX with per-order deposit addresses, confirmation tracking, signed webhooks, a hosted checkout and a merchant dashboard.",
   "license": "MIT",
   "type": "module",

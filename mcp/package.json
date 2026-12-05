@@ -21,8 +21,8 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/AQaddora/aqaddoura.com",
-    "directory": "gateway/mcp"
+    "url": "https://github.com/AQaddora/tron-pay-gateway",
+    "directory": "mcp"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

@@ -197,3 +197,80 @@ test('watcher never spins: a missing or invalid poll interval falls back to the 
   assert.equal(bad.watcher.config.pollIntervalMs, 10_000)
   await bad.stop()
 })
+
+test('failed key checks are throttled per IP; the lock lifts when the window ends', async () => {
+  let clock = 1_800_000_000_000
+  const { base, api } = await boot({ now: () => clock })
+  const bad = () => fetch(`${base}/api/v1/payments`, { headers: { authorization: 'Bearer gwk_' + 'x'.repeat(40) } })
+  for (let i = 0; i < 30; i++) assert.equal((await bad()).status, 401)
+  const locked = await bad()
+  assert.equal(locked.status, 429)
+  assert.equal((await locked.json()).error.code, 'rate_limited')
+  assert.equal((await api('/api/v1/payments')).status, 429, 'the right key is locked out from that IP too')
+  clock += 15 * 60_000 + 1
+  assert.equal((await api('/api/v1/payments')).status, 200)
+  assert.equal((await bad()).status, 401, 'a fresh window starts counting again')
+})
+
+test('html pages ship a per-request nonce CSP; the dashboard cannot be framed or cached', async () => {
+  const { base, api } = await boot()
+  const pi = await (await api('/api/v1/payments', { method: 'POST', body: JSON.stringify({ amount: '1' }) })).json()
+  const page = await fetch(`${base}/pay/${pi.id}`)
+  const csp = page.headers.get('content-security-policy')
+  const nonce = /script-src 'nonce-([A-Za-z0-9+/=]+)'/.exec(csp)?.[1]
+  assert.ok(nonce, `csp carries a script nonce: ${csp}`)
+  assert.match(csp, /default-src 'none'/)
+  assert.match(csp, /connect-src 'self'/)
+  const html = await page.text()
+  assert.match(html, new RegExp(`<script nonce="${nonce.replace(/[+/]/g, '\\$&')}">`))
+  assert.equal(html.includes('<script>'), false, 'every inline script is nonced')
+  assert.equal(page.headers.get('x-frame-options'), null, 'a merchant may embed the checkout')
+  const again = await fetch(`${base}/pay/${pi.id}`)
+  assert.notEqual(/nonce-([^']+)/.exec(again.headers.get('content-security-policy'))[1], nonce, 'nonces are per request')
+
+  const dash = await fetch(`${base}/dashboard`)
+  const dcsp = dash.headers.get('content-security-policy')
+  assert.match(dcsp, /frame-ancestors 'none'/)
+  assert.match(dcsp, /script-src 'nonce-/)
+  assert.equal(dash.headers.get('x-frame-options'), 'DENY')
+  assert.equal(dash.headers.get('cache-control'), 'no-store')
+  assert.equal((await dash.text()).includes('<script>'), false)
+})
+
+test('webhookUrl on a private or loopback address is refused on mainnet unless the operator allows it', async () => {
+  class MainnetClient extends FakeClient { network = 'mainnet' }
+  const body = JSON.stringify({ amount: '1', webhookUrl: 'http://127.0.0.1:4100/hooks/tron' })
+  const strict = await boot({ client: new MainnetClient() })
+  const refused = await strict.api('/api/v1/payments', { method: 'POST', body })
+  assert.equal(refused.status, 400)
+  assert.equal((await refused.json()).error.field, 'webhookUrl')
+  assert.equal((await strict.api('/api/v1/payments', { method: 'POST', body: JSON.stringify({ amount: '1', webhookUrl: 'https://merchant.test/hook' }) })).status, 201)
+  const allowed = await boot({ client: new MainnetClient(), allowPrivateWebhookUrls: true })
+  assert.equal((await allowed.api('/api/v1/payments', { method: 'POST', body })).status, 201)
+  const testnet = await boot()
+  assert.equal((await testnet.api('/api/v1/payments', { method: 'POST', body })).status, 201, 'testnets allow loopback targets so local development works')
+})
+
+test('optionsFromEnv maps the hardening switches', async () => {
+  const { optionsFromEnv } = await import('../src/index.js')
+  assert.equal(optionsFromEnv({}).allowPrivateWebhookUrls, undefined, 'unset: decided by the network')
+  assert.equal(optionsFromEnv({ GATEWAY_ALLOW_PRIVATE_WEBHOOK_URLS: 'true' }).allowPrivateWebhookUrls, true)
+  assert.equal(optionsFromEnv({ GATEWAY_ALLOW_PRIVATE_WEBHOOK_URLS: 'false' }).allowPrivateWebhookUrls, false)
+  assert.equal(optionsFromEnv({}).trustProxy, 1, 'one reverse proxy, as in docs/DEPLOY.md')
+  assert.equal(optionsFromEnv({ GATEWAY_TRUST_PROXY: 'false' }).trustProxy, false)
+  assert.equal(optionsFromEnv({ GATEWAY_TRUST_PROXY: '2' }).trustProxy, 2)
+  assert.equal(optionsFromEnv({ GATEWAY_TRUST_PROXY: 'loopback' }).trustProxy, 'loopback')
+})
+
+test('secrets shorter than 32 characters are accepted but warned about', async () => {
+  const logs = []
+  const gw = createGateway({ dbPath: ':memory:', apiKey: 'k'.repeat(16), webhookSecret: 's'.repeat(48), strategy: 'static', address: STATIC, client: new FakeClient(), log: (msg, meta) => logs.push([msg, meta]) })
+  await gw.stop()
+  assert.equal(logs.filter(([m]) => /apiKey.*32/.test(m)).length, 1)
+  assert.equal(logs.some(([m]) => /webhookSecret/.test(m)), false)
+  assert.equal(JSON.stringify(logs).includes('k'.repeat(16)), false, 'the warning never prints the secret')
+  const quiet = []
+  const ok = createGateway({ dbPath: ':memory:', apiKey: 'k'.repeat(48), webhookSecret: 's'.repeat(48), strategy: 'static', address: STATIC, client: new FakeClient(), log: (msg) => quiet.push(msg) })
+  await ok.stop()
+  assert.equal(quiet.some((m) => /32/.test(m)), false)
+})

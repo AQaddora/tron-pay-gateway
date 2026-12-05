@@ -110,7 +110,7 @@ test('input validation', () => {
   assert.throws(() => svc.create({ amount: '1', reference: 'x'.repeat(300) }), ValidationError)
   assert.throws(() => svc.create({ amount: '1', expiresInMinutes: 0 }), ValidationError)
   assert.throws(() => svc.create({ amount: '1', expiresInMinutes: 100_000 }), ValidationError)
-  const ok = svc.create({ amount: '1', expiresInMinutes: 5, webhookUrl: 'http://localhost:3000/hook' })
+  const ok = hdService({ allowPrivateWebhookUrls: true }).svc.create({ amount: '1', expiresInMinutes: 5, webhookUrl: 'http://localhost:3000/hook' })
   assert.equal(ok.expiresAt, NOW + 5 * 60_000)
   // amount cap (anti-typo) is configurable
   const { svc: capped } = hdService({ maxAmount: '100' })
@@ -147,4 +147,24 @@ test('list: filters are validated for every caller, not only over HTTP', () => {
   assert.throws(() => intents.list({ status: 'bogus' }), /status must be one of/)
   assert.throws(() => intents.list({ reference: { a: 1 } }), ValidationError)
   assert.equal(intents.list({ status: 'paid', reference: '' }).total, 0)
+})
+
+test('webhookUrl: private, loopback, link-local and localhost targets are refused unless allowPrivateWebhookUrls; redirect URLs are not restricted', () => {
+  const { svc } = staticService()
+  const refused = [
+    'http://127.0.0.1:4100/hook', 'http://10.0.0.5/hook', 'http://192.168.1.1/hook', 'http://172.16.0.1/hook', 'http://172.31.255.255/hook',
+    'http://169.254.169.254/latest/meta-data', 'http://0.0.0.0/hook', 'http://100.64.0.1/hook', 'http://localhost/hook', 'http://api.localhost:3000/hook',
+    'http://[::1]/hook', 'http://[::]/hook', 'http://[fd00::1]/hook', 'http://[fe80::1]/hook', 'http://[::ffff:127.0.0.1]/hook', 'http://[::ffff:7f00:1]/hook', 'http://[::ffff:a00:1]/hook',
+  ]
+  for (const webhookUrl of refused) {
+    assert.throws(() => svc.create({ amount: '1', webhookUrl }), (err) => err instanceof ValidationError && err.field === 'webhookUrl' && /private|loopback/.test(err.message), webhookUrl)
+  }
+  for (const webhookUrl of ['https://merchant.test/hook', 'http://8.8.8.8/hook', 'http://172.32.0.1/hook', 'http://[2001:db8::1]/hook', 'http://[::ffff:808:808]/hook']) {
+    assert.equal(svc.create({ amount: '1', webhookUrl }).webhookUrl, new URL(webhookUrl).toString(), webhookUrl)
+  }
+  // The customer's browser follows successUrl/cancelUrl, not the gateway: a merchant testing on a LAN may use them.
+  assert.equal(svc.create({ amount: '1', successUrl: 'http://192.168.1.20/thanks', cancelUrl: 'http://localhost:5173/' }).successUrl, 'http://192.168.1.20/thanks')
+
+  const { svc: lax } = staticService({ allowPrivateWebhookUrls: true })
+  for (const webhookUrl of refused) assert.equal(lax.create({ amount: '1', webhookUrl }).webhookUrl, new URL(webhookUrl).toString())
 })
