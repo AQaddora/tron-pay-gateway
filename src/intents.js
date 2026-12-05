@@ -8,7 +8,8 @@
 //             memo field, so each open order is given a unique amount (the
 //             requested amount plus a tiny tag in the last 4 decimals) and the
 //             customer must pay exactly that.
-import { newId } from './ids.js'
+import { BlockList, isIP } from 'node:net'
+import { newId, INTENT_STATUSES } from './ids.js'
 import { toUnits, assertAsset } from './tron/amount.js'
 import { isValidAddress } from './tron/address.js'
 import { createAddressDeriver, isValidXpub } from './tron/hd.js'
@@ -23,6 +24,7 @@ export class ValidationError extends Error {
 }
 
 export const STRATEGIES = ['hd', 'static']
+export { INTENT_STATUSES }
 /** Literal token merchants may embed in reference/successUrl/cancelUrl; replaced with the new intent id. */
 export const ID_TOKEN = '{id}'
 const MAX_TAG_UNITS = 9_999n // tag lives in the last four decimals: up to 0.009999
@@ -31,7 +33,22 @@ const MAX_REFERENCE_LEN = 200
 const MAX_DESCRIPTION_LEN = 500
 const MAX_EXPIRY_MINUTES = 7 * 24 * 60
 
-function validateUrl(value, field) {
+const PRIVATE = new BlockList()
+for (const [net, bits] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.168.0.0', 16]]) PRIVATE.addSubnet(net, bits)
+PRIVATE.addSubnet('fc00::', 7, 'ipv6')
+PRIVATE.addSubnet('fe80::', 10, 'ipv6')
+PRIVATE.addAddress('::1', 'ipv6')
+PRIVATE.addAddress('::', 'ipv6')
+
+/** Loopback, private, link-local, unspecified (IPv4-mapped IPv6 included) or `localhost` — as a URL hostname, brackets and all. */
+export function isPrivateHost(hostname) {
+  const host = String(hostname).replace(/^\[|\]$/g, '').replace(/\.$/, '').toLowerCase() // the URL parser keeps a trailing dot: localhost. is localhost
+  if (host === 'localhost' || host.endsWith('.localhost')) return true
+  const version = isIP(host)
+  return version !== 0 && PRIVATE.check(host, version === 4 ? 'ipv4' : 'ipv6')
+}
+
+function validateUrl(value, field, { allowPrivate = true } = {}) {
   if (value === undefined || value === null || value === '') return null
   if (typeof value !== 'string') throw new ValidationError(`${field} must be a string`, field)
   let url
@@ -41,6 +58,9 @@ function validateUrl(value, field) {
     throw new ValidationError(`${field} is not a valid URL`, field)
   }
   if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new ValidationError(`${field} must be http(s)`, field)
+  if (!allowPrivate && isPrivateHost(url.hostname)) {
+    throw new ValidationError(`${field} must not point at a private or loopback address (set allowPrivateWebhookUrls / GATEWAY_ALLOW_PRIVATE_WEBHOOK_URLS=true for local development)`, field)
+  }
   return url.toString()
 }
 
@@ -65,6 +85,8 @@ export function validateConfig(config = {}) {
     /** how long an expired intent keeps its address/amount reserved and stays watched for late payments */
     expiredGraceMs: Number.isFinite(config.expiredGraceMs) && config.expiredGraceMs >= 0 ? config.expiredGraceMs : 24 * 60 * 60_000,
     maxAmountUnits: config.maxAmount !== undefined && config.maxAmount !== null ? toUnits(String(config.maxAmount)) : null,
+    /** the gateway POSTs to webhookUrl itself, so a key holder could aim it at the host's own network; off unless the operator says so */
+    allowPrivateWebhookUrls: config.allowPrivateWebhookUrls === true,
   }
 }
 
@@ -131,7 +153,7 @@ export function createIntentService({ store, webhooks, now = Date.now, config })
       const id = newId('pi')
       const reference = validateText(fill(input.reference, id), 'reference', MAX_REFERENCE_LEN)
       const description = validateText(input.description, 'description', MAX_DESCRIPTION_LEN)
-      const webhookUrl = validateUrl(input.webhookUrl, 'webhookUrl')
+      const webhookUrl = validateUrl(input.webhookUrl, 'webhookUrl', { allowPrivate: cfg.allowPrivateWebhookUrls })
       const successUrl = validateUrl(fill(input.successUrl, id), 'successUrl')
       const cancelUrl = validateUrl(fill(input.cancelUrl, id), 'cancelUrl')
 
@@ -167,10 +189,14 @@ export function createIntentService({ store, webhooks, now = Date.now, config })
 
     get: (id) => store.getIntent(id),
 
-    list({ status, limit = 50, offset = 0 } = {}) {
+    /** Page through intents. Filters are validated here so HTTP and in-process callers fail the same way (Express hands arrays for repeated query keys, which SQLite cannot bind). */
+    list({ status, reference, limit = 50, offset = 0 } = {}) {
       const lim = Math.min(Math.max(Number(limit) || 50, 1), 200)
       const off = Math.max(Number(offset) || 0, 0)
-      return { items: store.listIntents({ status, limit: lim, offset: off }), total: store.countIntents({ status }), limit: lim, offset: off }
+      const st = validateText(status, 'status', 20)
+      if (st !== null && !INTENT_STATUSES.includes(st)) throw new ValidationError(`status must be one of ${INTENT_STATUSES.join(', ')}`, 'status')
+      const ref = validateText(reference, 'reference', MAX_REFERENCE_LEN)
+      return { items: store.listIntents({ status: st, reference: ref, limit: lim, offset: off }), total: store.countIntents({ status: st, reference: ref }), limit: lim, offset: off }
     },
 
     /** Mark pending intents past their expiry as expired. Returns how many flipped. */
@@ -178,6 +204,7 @@ export function createIntentService({ store, webhooks, now = Date.now, config })
       let n = 0
       for (const intent of store.pendingExpiredBefore(t)) {
         const updated = store.updateIntent(intent.id, { status: 'expired' }, t)
+        store.logEvent({ intentId: intent.id, type: 'payment.expired', at: t })
         webhooks?.enqueue(updated, 'payment.expired')
         n++
       }

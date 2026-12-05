@@ -1,0 +1,15 @@
+# gitleaks configuration for the public repository; the monorepo's workflow
+# points GITLEAKS_CONFIG at this same file. Default rules plus an allowlist for the
+# placeholder secrets the test suites use: they are documented fixtures, valid
+# nowhere, and gitleaks' generic-api-key rule flags them on entropy alone.
+# Anything that does not match these exact shapes is still reported.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Placeholder secrets in the test suites (whsec_test…, gw_test_key_…, gw_master_key_…)"
+regexTarget = "match"
+regexes = [
+  '''(whsec|gw)_(test|master|store)[a-z_]*_?[0-9]{10}''',
+  '''(other|attacker)-secret-0123456789''',
+]

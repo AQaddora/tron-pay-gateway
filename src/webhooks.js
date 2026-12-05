@@ -17,6 +17,12 @@ export const BACKOFF_MS = [60e3, 300e3, 900e3, 3600e3, 3 * 3600e3, 6 * 3600e3, 1
 
 export const EVENTS = ['payment.confirming', 'payment.paid', 'payment.underpaid', 'payment.expired']
 
+/** A webhook URL as it may appear in a log line: origin and path only — merchants put tokens in the query string. */
+export function redactUrl(url) {
+  const { origin, pathname } = new URL(url)
+  return origin + pathname
+}
+
 function hmac(secret, timestamp, body) {
   return createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex')
 }
@@ -30,7 +36,7 @@ export function signPayload(secret, body, timestamp = Date.now()) {
  * Verify a webhook. `body` must be the raw request body string (not re-serialised JSON).
  * @returns {boolean}
  */
-export function verifySignature({ secret, header, body, toleranceMs = 5 * 60_000, now = Date.now() }) {
+export function verifySignature({ secret, header, body, toleranceMs = 5 * 60_000, now = Date.now() } = {}) {
   if (typeof header !== 'string' || typeof body !== 'string' || !secret) return false
   const parts = Object.fromEntries(header.split(',').map((kv) => kv.split('=')))
   const t = Number(parts.t)
@@ -105,6 +111,8 @@ export class WebhookDispatcher {
           [DELIVERY_HEADER]: w.id,
         },
         body: w.payload,
+        // A 3xx is a failure, never a hop: following it would let a redirect re-aim a signed delivery.
+        redirect: 'manual',
         signal: AbortSignal.timeout(this.timeoutMs),
       })
       return { ok: res.ok, status: res.status, error: res.ok ? null : `HTTP ${res.status}` }
@@ -130,11 +138,11 @@ export class WebhookDispatcher {
       if (result.ok) {
         this.store.updateWebhook(w.id, { status: 'delivered', attempts, lastStatus: result.status, lastError: null, deliveredAt: this.now(), nextAttemptAt: null })
         summary.delivered++
-        this.log('webhook delivered', { id: w.id, event: w.event, url: w.url })
+        this.log('webhook delivered', { id: w.id, event: w.event, url: redactUrl(w.url) })
       } else if (attempts >= this.maxAttempts) {
         this.store.updateWebhook(w.id, { status: 'failed', attempts, lastStatus: result.status, lastError: result.error, nextAttemptAt: null })
         summary.failed++
-        this.log('webhook failed permanently', { id: w.id, event: w.event, url: w.url, error: result.error })
+        this.log('webhook failed permanently', { id: w.id, event: w.event, url: redactUrl(w.url), error: result.error })
       } else {
         const delay = BACKOFF_MS[Math.min(attempts - 1, BACKOFF_MS.length - 1)]
         this.store.updateWebhook(w.id, { attempts, lastStatus: result.status, lastError: result.error, nextAttemptAt: this.now() + delay })

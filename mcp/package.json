@@ -1,0 +1,35 @@
+{
+  "name": "tron-pay-gateway-mcp",
+  "version": "0.1.0",
+  "description": "MCP server for tron-pay-gateway: lets an AI agent create payment intents, check their status and list payments with a scoped key.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "tron-pay-gateway-mcp": "bin/mcp.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node bin/mcp.js",
+    "test": "node --test \"test/*.test.js\""
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/AQaddora/tron-pay-gateway",
+    "directory": "mcp"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "tron-pay-gateway": "file:..",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "express": "^4.21.0"
+  }
+}

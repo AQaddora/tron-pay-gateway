@@ -5,6 +5,7 @@
 import Database from 'better-sqlite3'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
+import { iso } from './serialize.js'
 
 const SCHEMA = `
   CREATE TABLE IF NOT EXISTS intents (
@@ -46,9 +47,22 @@ const SCHEMA = `
     block_timestamp INTEGER NOT NULL,
     confirmations INTEGER NOT NULL DEFAULT 0,
     confirmed INTEGER NOT NULL DEFAULT 0,
+    dropped INTEGER NOT NULL DEFAULT 0,
+    misses INTEGER NOT NULL DEFAULT 0,
     seen_at INTEGER NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_payments_intent ON payments(intent_id);
+
+  -- Append-only audit trail per intent: every matched transfer, every status
+  -- transition, every dropped (reorged / failed) transaction.
+  CREATE TABLE IF NOT EXISTS intent_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    intent_id TEXT NOT NULL REFERENCES intents(id) ON DELETE CASCADE,
+    type TEXT NOT NULL,
+    data TEXT NOT NULL DEFAULT '{}',
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_events_intent ON intent_events(intent_id, id);
 
   CREATE TABLE IF NOT EXISTS webhook_deliveries (
     id TEXT PRIMARY KEY,
@@ -71,7 +85,25 @@ const SCHEMA = `
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
   );
+
+  -- Scoped merchant API keys (src/keys.js). Only the SHA-256 of the secret is kept.
+  CREATE TABLE IF NOT EXISTS api_keys (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    prefix TEXT NOT NULL,
+    hash TEXT NOT NULL UNIQUE,
+    scopes TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    last_used_at INTEGER,
+    revoked_at INTEGER
+  );
 `
+
+/** [table, column, ddl] added after the first release; applied to databases created before them. */
+const ADDED_COLUMNS = [
+  ['payments', 'dropped', 'INTEGER NOT NULL DEFAULT 0'],
+  ['payments', 'misses', 'INTEGER NOT NULL DEFAULT 0'],
+]
 
 const INTENT_FIELDS = {
   status: 'status',
@@ -156,8 +188,21 @@ function rowToPayment(r) {
     timestamp: r.block_timestamp,
     confirmations: r.confirmations,
     confirmed: bool(r.confirmed),
+    dropped: bool(r.dropped),
+    misses: r.misses,
     seenAt: r.seen_at,
   }
+}
+
+function rowToEvent(r) {
+  return { id: r.id, intentId: r.intent_id, type: r.type, data: JSON.parse(r.data || '{}'), at: r.created_at }
+}
+
+const jsonWithBigInt = (v) => JSON.stringify(v ?? {}, (_k, x) => (typeof x === 'bigint' ? x.toString() : x))
+
+function rowToApiKey(r) {
+  if (!r) return null
+  return { id: r.id, name: r.name, prefix: r.prefix, scopes: JSON.parse(r.scopes), createdAt: iso(r.created_at), lastUsedAt: iso(r.last_used_at), revokedAt: iso(r.revoked_at) }
 }
 
 function rowToWebhook(r) {
@@ -187,6 +232,9 @@ export function openStore(file) {
   db.pragma('journal_mode = WAL')
   db.pragma('foreign_keys = ON')
   db.exec(SCHEMA)
+  for (const [table, column, ddl] of ADDED_COLUMNS) {
+    if (!db.pragma(`table_info(${table})`).some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`)
+  }
 
   // Dynamic SQL (filters, partial updates) is prepared once per distinct string.
   const cache = new Map()
@@ -219,13 +267,19 @@ export function openStore(file) {
       WHERE address = @address AND asset = @asset
         AND (status IN ('pending', 'confirming') OR (status = 'expired' AND expires_at > @cutoff))`),
     upsertPayment: db.prepare(`
-      INSERT INTO payments (tx_id, intent_id, asset, from_address, to_address, value_units, block_number, block_timestamp, confirmations, confirmed, seen_at)
-      VALUES (@tx_id, @intent_id, @asset, @from_address, @to_address, @value_units, @block_number, @block_timestamp, @confirmations, @confirmed, @seen_at)
+      INSERT INTO payments (tx_id, intent_id, asset, from_address, to_address, value_units, block_number, block_timestamp, confirmations, confirmed, dropped, misses, seen_at)
+      VALUES (@tx_id, @intent_id, @asset, @from_address, @to_address, @value_units, @block_number, @block_timestamp, @confirmations, @confirmed, @dropped, 0, @seen_at)
       ON CONFLICT(tx_id) DO UPDATE SET
         block_number = excluded.block_number,
         confirmations = excluded.confirmations,
-        confirmed = excluded.confirmed`),
+        confirmed = excluded.confirmed,
+        dropped = excluded.dropped,
+        misses = 0`),
+    markPaymentDropped: db.prepare('UPDATE payments SET dropped = ? WHERE tx_id = ?'),
+    bumpPaymentMisses: db.prepare('UPDATE payments SET misses = misses + 1 WHERE tx_id = ? RETURNING misses'),
     paymentsForIntent: db.prepare('SELECT * FROM payments WHERE intent_id = ? ORDER BY block_timestamp ASC'),
+    insertEvent: db.prepare('INSERT INTO intent_events (intent_id, type, data, created_at) VALUES (@intent_id, @type, @data, @created_at)'),
+    eventsForIntent: db.prepare('SELECT * FROM intent_events WHERE intent_id = ? ORDER BY id ASC'),
     insertWebhook: db.prepare(`
       INSERT INTO webhook_deliveries (id, intent_id, event, url, payload, status, attempts, next_attempt_at, created_at)
       VALUES (@id, @intent_id, @event, @url, @payload, 'pending', 0, @next_attempt_at, @created_at)`),
@@ -236,6 +290,12 @@ export function openStore(file) {
     paidVolume: db.prepare("SELECT asset, SUM(received_units) AS v FROM intents WHERE status = 'paid' GROUP BY asset"),
     paidSince: db.prepare("SELECT asset, COUNT(*) AS n, SUM(received_units) AS v FROM intents WHERE status = 'paid' AND paid_at >= ? GROUP BY asset"),
     paidDaily: db.prepare("SELECT date(paid_at / 1000, 'unixepoch') AS day, asset, COUNT(*) AS n, SUM(received_units) AS v FROM intents WHERE status = 'paid' AND paid_at >= ? GROUP BY day, asset"),
+    insertApiKey: db.prepare('INSERT INTO api_keys (id, name, prefix, hash, scopes, created_at) VALUES (@id, @name, @prefix, @hash, @scopes, @created_at)'),
+    getApiKey: db.prepare('SELECT * FROM api_keys WHERE id = ?'),
+    getApiKeyByHash: db.prepare('SELECT * FROM api_keys WHERE hash = ?'),
+    listApiKeys: db.prepare('SELECT * FROM api_keys ORDER BY created_at DESC, id DESC'),
+    touchApiKey: db.prepare('UPDATE api_keys SET last_used_at = ? WHERE id = ?'),
+    revokeApiKey: db.prepare('UPDATE api_keys SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL'),
     getMeta: db.prepare('SELECT value FROM meta WHERE key = ?'),
     setMeta: db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'),
   }
@@ -246,6 +306,14 @@ export function openStore(file) {
     q.setMeta.run('next_address_index', String(next + 1))
     return next
   })
+
+  /** WHERE clause for the list/count filters; params are bound by name. */
+  const intentFilter = ({ status, reference }) => {
+    const clauses = []
+    if (status) clauses.push('status = @status')
+    if (reference) clauses.push('reference = @reference')
+    return clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''
+  }
 
   function buildUpdate(table, fieldMap, id, patch, idColumn = 'id') {
     const sets = []
@@ -297,15 +365,13 @@ export function openStore(file) {
       buildUpdate('intents', INTENT_FIELDS, id, { ...patch, updatedAt: now })
       return this.getIntent(id)
     },
-    listIntents({ status, limit = 50, offset = 0 } = {}) {
-      const where = status ? 'WHERE status = @status' : ''
-      return prep(`SELECT * FROM intents ${where} ORDER BY created_at DESC, id DESC LIMIT @limit OFFSET @offset`)
-        .all({ status, limit, offset })
+    listIntents({ status, reference, limit = 50, offset = 0 } = {}) {
+      return prep(`SELECT * FROM intents ${intentFilter({ status, reference })} ORDER BY created_at DESC, id DESC LIMIT @limit OFFSET @offset`)
+        .all({ status, reference, limit, offset })
         .map(rowToIntent)
     },
-    countIntents({ status } = {}) {
-      const where = status ? 'WHERE status = @status' : ''
-      return prep(`SELECT COUNT(*) AS n FROM intents ${where}`).get({ status }).n
+    countIntents({ status, reference } = {}) {
+      return prep(`SELECT COUNT(*) AS n FROM intents ${intentFilter({ status, reference })}`).get({ status, reference }).n
     },
     pendingExpiredBefore: (t) => q.pendingExpiredBefore.all(t).map(rowToIntent),
     activeIntents({ now = Date.now(), expiredGraceMs = 0 } = {}) {
@@ -330,8 +396,20 @@ export function openStore(file) {
         block_timestamp: p.timestamp,
         confirmations: p.confirmations ?? 0,
         confirmed: p.confirmed ? 1 : 0,
+        dropped: p.dropped ? 1 : 0,
         seen_at: p.seenAt,
       })
+    },
+    markPaymentDropped: (txId, dropped = true) => q.markPaymentDropped.run(dropped ? 1 : 0, txId),
+    /** Count one more poll in which the chain did not show this payment; returns the new count. */
+    bumpPaymentMisses: (txId) => q.bumpPaymentMisses.get(txId)?.misses ?? 0,
+    /** Map<txId, Payment> for the given tx ids, whatever the state of their intents. */
+    paymentsByTxIds(txIds) {
+      const out = new Map()
+      if (txIds.length === 0) return out
+      const marks = txIds.map(() => '?').join(',')
+      for (const r of prep(`SELECT * FROM payments WHERE tx_id IN (${marks})`).all(...txIds)) out.set(r.tx_id, rowToPayment(r))
+      return out
     },
     paymentsForIntent: (intentId) => q.paymentsForIntent.all(intentId).map(rowToPayment),
     /** Map<intentId, Payment[]> for many intents in one query. */
@@ -344,6 +422,12 @@ export function openStore(file) {
       }
       return out
     },
+
+    // ── events ───────────────────────────────────────────────────────────
+    logEvent({ intentId, type, at, data }) {
+      q.insertEvent.run({ intent_id: intentId, type, data: jsonWithBigInt(data), created_at: at })
+    },
+    eventsForIntent: (intentId) => q.eventsForIntent.all(intentId).map(rowToEvent),
 
     // ── webhooks ─────────────────────────────────────────────────────────
     insertWebhook(w) {
@@ -368,6 +452,17 @@ export function openStore(file) {
         .all({ intentId, limit })
         .map(rowToWebhook)
     },
+
+    // ── api keys ─────────────────────────────────────────────────────────
+    insertApiKey(k) {
+      q.insertApiKey.run({ id: k.id, name: k.name, prefix: k.prefix, hash: k.hash, scopes: JSON.stringify(k.scopes), created_at: k.createdAt })
+      return this.getApiKey(k.id)
+    },
+    getApiKey: (id) => rowToApiKey(q.getApiKey.get(id)),
+    getApiKeyByHash: (hash) => rowToApiKey(q.getApiKeyByHash.get(hash)),
+    listApiKeys: () => q.listApiKeys.all().map(rowToApiKey),
+    touchApiKey: (id, at) => q.touchApiKey.run(at, id),
+    revokeApiKey: (id, at) => q.revokeApiKey.run(at, id),
 
     // ── dashboard ────────────────────────────────────────────────────────
     stats(now = Date.now()) {

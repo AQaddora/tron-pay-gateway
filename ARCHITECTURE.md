@@ -34,7 +34,9 @@ Shapes and endpoints: `docs/API.md`. Lifecycle diagram and strategy table: READM
 
 - **Intent first, address second.** Every input is validated before an HD index or an amount tag is consumed, so a rejected request never burns an address. The `{id}` token lets a merchant embed the intent id in `reference`/`successUrl`/`cancelUrl` without storing anything first.
 - **No memo on TRC-20**, so "memo per order" is impossible on TRON. Two strategies, fixed per instance: `hd` (fresh address `m/44'/195'/0'/0/i` from the merchant's account xpub; partial and over-payments sum naturally) and `static` (one address, a **random** tag in the last four decimals; exact amount only). Tags are random, not sequential, so concurrent customers cannot guess each other's amounts. An address/amount stays reserved while the order is open **and** through the grace window.
-- **Confirmations** = head block − tx block + 1; default **19** (TRON "solid", ⅔ of 27 super-representatives). Both the confirmed and unconfirmed feeds are read so "detected" shows within seconds. The TRC-20 feed lacks block numbers; the block is resolved once via `gettransactioninfobyid` and cached on the payment row.
+- **Confirmations** = head block − tx block + 1; default **19** (TRON "solid", ⅔ of 27 super-representatives). Both the confirmed and unconfirmed feeds are read so "detected" shows within seconds. The TRC-20 feed lacks block numbers; the block is read via `gettransactioninfobyid` on every tick until the payment is final (a fork can still move it), then cached on the payment row.
+- **Reorgs and failed transfers.** Nothing before solidity is trusted. A counted transfer that is not yet final and disappears from both feeds is re-read from the node: failed → `dropped` at once; unknown to the node on three consecutive polls (TronGrid is load-balanced, one backend may lag) → `dropped` (kept for the audit trail, never summed; revived automatically if it reappears). A transfer whose receipt says it failed is dropped even while a feed still lists it. When every counted transfer of a `confirming` order is dropped the order **reverts** to `pending` (or to `expired` if past expiry, without a second `payment.expired` webhook). `paid` is never undone: by the time 19 confirmations exist the block is solid and TRON does not reorg solid blocks.
+- **Memo.** TRX transfers carry a memo (`raw_data.data`); a memo equal to an intent id credits that intent ahead of the amount match, so a TRX customer on a `static` address can pay in parts. TRC-20 has no memo, hence D3.
 - **Expiry** (default 30 min, per-intent ≤ 7 d) only flips `pending`. A `confirming` order is never expired from under a customer whose transfer is on chain.
 - **Grace**: an expired order stays watched and reserved for 24 h. A late payer is credited — `paid` with `paidLate: true`, where *late* means a contributing transfer landed after `expiresAt` — instead of losing funds to an address nobody watches. When a live and an expired order could both match, the live one wins; if no live order matches, the expired one still does.
 - **Under-payment** is terminal and deliberately slow: `underpaid` only after expiry, with every matched transfer confirmed and the confirmed sum below the expected amount. While time remains a partial payment stays `confirming` so the customer can top up (hd); the public view exposes `receivedAmount` for that. The merchant decides what to do; the gateway reports, it does not judge.
@@ -48,9 +50,9 @@ Schema: `src/store.js`. One SQLite file, WAL, foreign keys on, created idempoten
 
 - **Money is integer base units** (`INTEGER` → `BigInt`, 6 decimals for both USDT-TRC20 and TRX/sun). No floats on the money path; decimal strings only at the API edge.
 - `intents` is the **only system of record** for payment state. It carries three amounts: `amount_units` (asked), `expected_units` (asked + tag), `received_units` (confirmed sum). Hosts mirror at most a `paid_at` convenience column.
-- `payments` is one row per on-chain transfer (`tx_id` primary key, upserted as confirmations grow); `webhook_deliveries` holds the frozen payload and retry state; `meta` holds the HD cursor `next_address_index`, bumped in a transaction.
+- `payments` is one row per on-chain transfer (`tx_id` primary key, upserted as confirmations grow; `dropped` flags a reorged/failed one, `misses` counts consecutive polls without it). Once a transfer is credited to an order it stays with it. `intent_events` is the append-only audit trail (`payment.seen/revived/dropped/reverted` plus every status transition, with amounts as decimal strings); `webhook_deliveries` holds the frozen payload and retry state; `meta` holds the HD cursor `next_address_index`, bumped in a transaction.
 - Two wire shapes (`src/serialize.js`): the merchant view and the **public view** for the checkout page, which omits `metadata`, `webhookUrl` and `addressIndex`.
-- Migrations are additive `CREATE … IF NOT EXISTS` today; the first breaking change introduces `meta.schema_version` and a migration step in `openStore()` (*later*).
+- Migrations are additive: `CREATE … IF NOT EXISTS` plus an `ADDED_COLUMNS` list applied with `ALTER TABLE` when a column is missing (`openStore()`); the first breaking change introduces `meta.schema_version` (*later*).
 
 ## 5. Security model
 
@@ -66,7 +68,8 @@ The gateway is **receive-only**. No hot wallet, no private key, no mnemonic in t
 
 | Secret | Use | Rules |
 | --- | --- | --- |
-| `GATEWAY_API_KEY` | merchant API + dashboard (`Authorization: Bearer` or `x-api-key`) | ≥ 16 chars or refuse to start; constant-time compare; never logged; dashboard keeps it in `sessionStorage` |
+| `GATEWAY_API_KEY` | master key: merchant API + dashboard + minting scoped keys (`Authorization: Bearer` or `x-api-key`) | ≥ 16 chars or refuse to start (warned below 32); compared over SHA-256 digests in constant time, so neither content nor length leaks; never logged; dashboard keeps it in `sessionStorage`; stays on the gateway host and the operator's machine |
+| scoped keys (`gwk_…`, table `api_keys`) | what stores, CI jobs and agents hold: a subset of the merchant API per key (D18) | ≈ 206 bits random; only the SHA-256 is stored, plaintext shown once; scopes checked on every endpoint; revocation immediate; `keys:manage` is not grantable; `lastUsedAt` for hygiene (`docs/KEYS.md`) |
 | `GATEWAY_WEBHOOK_SECRET` | HMAC for outbound webhooks | ≥ 16 chars; the merchant backend holds the same value; rotate both sides together |
 | `TRON_API_KEY` | TronGrid rate limits | optional, read-only |
 
@@ -75,14 +78,15 @@ All come from the environment; `.env` is git-ignored and `.env.example` holds pl
 ### 5.3 Attack surface and controls
 
 - Public endpoints expose only what the checkout needs and are rate-limited per IP. Intent ids are 16 random base-36 chars from `crypto.randomBytes` (≈ 82 bits), so enumeration is impractical.
-- Merchant endpoints sit behind the API key. The host site also rate-limits its own checkout creation per IP because each call in `hd` mode consumes an address index.
+- Merchant endpoints sit behind the API key; thirty wrong keys from one IP in 15 minutes lock that IP out until the window ends. The host site also rate-limits its own checkout creation per IP because each call in `hd` mode consumes an address index.
+- The checkout and dashboard pages ship a per-request nonce CSP (`default-src 'none'`); the dashboard also refuses to be framed or cached, since it holds the pasted key in `sessionStorage`.
 - `GATEWAY_MAX_AMOUNT` caps typo-sized intents (the first store caps at 5 000).
-- `webhookUrl` must be `http(s)`. In the single-merchant model this is a self-harm surface, not a tenant-isolation one; multi-tenant mode would need an allowlist (*later*).
+- `webhookUrl` must be `http(s)` and, on mainnet, must not resolve literally to a loopback, private or link-local address (`GATEWAY_ALLOW_PRIVATE_WEBHOOK_URLS` overrides); deliveries never follow redirects; logs show the endpoint without its query string. A stolen `payments:create` key therefore cannot aim signed POSTs at the host's own network. Public hostnames that resolve to private addresses are not checked (no DNS at validation time); a multi-tenant mode would need a per-key allowlist (*later*).
 - Inbound replay on the merchant side: timestamp tolerance (5 min) plus the stable `x-tron-gateway-delivery` id for idempotency.
 - Chain data is trusted from the configured node; a merchant who distrusts TronGrid runs java-tron and sets `TRON_BASE_URL`. Confirmations, not "seen", gate `paid`.
-- TLS in front (nginx in `docs/DEPLOY.md`); without it the API key is on the wire. Seven runtime dependencies, pinned by lockfile.
+- TLS in front (nginx in `docs/DEPLOY.md`); without it the API key is on the wire, and with `GATEWAY_TRUST_PROXY` wrong the per-IP limits key on a spoofable address. Seven runtime dependencies, pinned by lockfile; CI pins actions to commit SHAs and runs gitleaks and `npm audit`.
 
-Disclosure policy: [`SECURITY.md`](SECURITY.md).
+Disclosure policy: [`SECURITY.md`](SECURITY.md). Release review with every finding: [`docs/SECURITY_REVIEW.md`](docs/SECURITY_REVIEW.md).
 
 ## 6. Network switch: mainnet vs Nile via config
 
@@ -141,7 +145,15 @@ gateway/
 | D12 | `TRON_NETWORK` preset, network echoed in responses | separate builds per network | §6 |
 | D13 | Plain HTML checkout | React/Vite bundle | §2 |
 | D14 | SDK = library + webhook verifier + HTTP; typed client *later* | clients in several languages up front | §2 |
+| D15 | Pre-solidity transfers are re-read and dropped on reorg/failure; `paid` is final | trust the unconfirmed feed; un-pay orders | §3 |
+| D16 | TRX memo = intent id matches ahead of amount | ignore memo | §3 |
+| D17 | Append-only `intent_events` audit trail, exposed on the merchant API | logs only | §4 |
+| D18 | Scoped API keys minted from the master key, hashed at rest, key management master-only; minted both by CLI (operator on the host, nothing on the wire) and by API (tooling that already holds the master key); consumers refuse non-`gwk_` keys | one key for everything; keys with `keys:manage`; a single minting path | §5.2 |
+| D19 | Typed HTTP client `tron-pay-gateway/client` + stdio MCP server in `mcp/` (separate package, own deps); webhook target pinned by the operator | clients in several languages; MCP inside the core package; model-chosen webhook URLs | §2 |
+| D20 | The gateway serves its own docs: `/llms.txt`, `/docs/*.md`, `/docs/llms-full.txt`, rendered from one list (`src/docs.js`) | docs only on GitHub (the monorepo is private) | §2 |
 
 ## 9. Later (decided, not built)
 
-Typed HTTP client `tron-pay-gateway/client`; address-pool strategy; multiple API keys; other TRC-20 tokens via config; `meta.schema_version` + migration runner; opt-in refund module in its own process; move development to the public repo + npm publish when a second merchant appears.
+Address-pool strategy; per-key limits (max amount, allowed webhook hosts) on scoped keys; other TRC-20 tokens via config; `meta.schema_version` + migration runner; opt-in refund module in its own process; move day-to-day development to the public repo + npm publish of `tron-pay-gateway` and `tron-pay-gateway-mcp` when a second merchant appears.
+
+Built since the first draft: typed HTTP client (D19), multiple API keys as scoped keys (D18), self-served docs + `llms.txt` (D20).

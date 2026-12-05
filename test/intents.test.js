@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { pbkdf2Sync } from 'node:crypto'
 import { openStore } from '../src/store.js'
-import { createIntentService, ValidationError } from '../src/intents.js'
+import { createIntentService, ValidationError, isPrivateHost } from '../src/intents.js'
 import { accountXpubFromSeed, deriveAddress } from '../src/tron/hd.js'
 
 const NOW = 1_800_000_000_000
@@ -110,7 +110,7 @@ test('input validation', () => {
   assert.throws(() => svc.create({ amount: '1', reference: 'x'.repeat(300) }), ValidationError)
   assert.throws(() => svc.create({ amount: '1', expiresInMinutes: 0 }), ValidationError)
   assert.throws(() => svc.create({ amount: '1', expiresInMinutes: 100_000 }), ValidationError)
-  const ok = svc.create({ amount: '1', expiresInMinutes: 5, webhookUrl: 'http://localhost:3000/hook' })
+  const ok = hdService({ allowPrivateWebhookUrls: true }).svc.create({ amount: '1', expiresInMinutes: 5, webhookUrl: 'http://localhost:3000/hook' })
   assert.equal(ok.expiresAt, NOW + 5 * 60_000)
   // amount cap (anti-typo) is configurable
   const { svc: capped } = hdService({ maxAmount: '100' })
@@ -139,4 +139,32 @@ test('get/list pass through the store', () => {
   assert.equal(svc.get('pi_nope'), null)
   assert.equal(svc.list({ limit: 10 }).items.length, 1)
   assert.equal(svc.list({ limit: 10 }).total, 1)
+})
+
+test('list: filters are validated for every caller, not only over HTTP', () => {
+  const intents = createIntentService({ store: openStore(':memory:'), config: { strategy: 'static', address: 'TCtQo98CgmhvnkmNNMN8NF9TSoTUPcBjda' } })
+  assert.throws(() => intents.list({ status: ['paid'] }), ValidationError)
+  assert.throws(() => intents.list({ status: 'bogus' }), /status must be one of/)
+  assert.throws(() => intents.list({ reference: { a: 1 } }), ValidationError)
+  assert.equal(intents.list({ status: 'paid', reference: '' }).total, 0)
+})
+
+test('isPrivateHost: loopback, private, link-local, unspecified, IPv4-mapped and localhost hostnames, as the URL parser hands them over', () => {
+  const refused = [
+    '127.0.0.1', '10.0.0.5', '192.168.1.1', '172.16.0.1', '172.31.255.255', '169.254.169.254', '0.0.0.0', '100.64.0.1',
+    'localhost', 'api.localhost', 'localhost.', '[::1]', '[::]', '[fd00::1]', '[fe80::1]', '[::ffff:7f00:1]', '[::ffff:a00:1]',
+  ]
+  for (const host of refused) assert.equal(isPrivateHost(host), true, host)
+  for (const host of ['merchant.test', '8.8.8.8', '172.32.0.1', '[2001:db8::1]', '[::ffff:808:808]']) assert.equal(isPrivateHost(host), false, host)
+  // the parser keeps brackets and a trailing dot, and normalises dotted/hex/decimal IPv4 literals
+  for (const url of ['http://[::FFFF:127.0.0.1]/h', 'http://localhost.:4100/h', 'http://0x7f.0.0.1/h', 'http://2130706433/h', 'http://127.1/h']) assert.equal(isPrivateHost(new URL(url).hostname), true, url)
+})
+
+test('webhookUrl on a private host is refused unless allowPrivateWebhookUrls; successUrl/cancelUrl are not restricted', () => {
+  const { svc } = staticService()
+  assert.throws(() => svc.create({ amount: '1', webhookUrl: 'http://127.0.0.1:4100/hook' }), (err) => err instanceof ValidationError && err.field === 'webhookUrl' && /private or loopback/.test(err.message))
+  assert.equal(svc.create({ amount: '1', webhookUrl: 'https://merchant.test/hook' }).webhookUrl, 'https://merchant.test/hook')
+  // The customer's browser follows successUrl/cancelUrl, not the gateway: a merchant testing on a LAN may use them.
+  assert.equal(svc.create({ amount: '1', successUrl: 'http://192.168.1.20/thanks', cancelUrl: 'http://localhost:5173/' }).successUrl, 'http://192.168.1.20/thanks')
+  assert.equal(staticService({ allowPrivateWebhookUrls: true }).svc.create({ amount: '1', webhookUrl: 'http://127.0.0.1:4100/hook' }).webhookUrl, 'http://127.0.0.1:4100/hook')
 })

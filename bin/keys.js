@@ -6,16 +6,22 @@
 //   node bin/keys.js check <xpub> <index> <address>  verify an address belongs to the xpub
 //
 // Run `xpub` on an offline machine if you can: the mnemonic is the master key to
-// your funds. The gateway itself only ever needs the resulting xpub.
+// your funds. The gateway itself only ever needs the resulting xpub; the prompt
+// never echoes what you type.
 import { createInterface } from 'node:readline/promises'
 import { stdin, stdout } from 'node:process'
+import { Writable } from 'node:stream'
 import { mnemonicToSeedSync, validateMnemonic } from '@scure/bip39'
 import { wordlist } from '@scure/bip39/wordlists/english'
 import { accountXpubFromSeed, deriveAddress } from '../src/tron/hd.js'
 
 const [cmd, ...args] = process.argv.slice(2)
 
-const rl = createInterface({ input: stdin, terminal: false })
+// On a terminal readline runs in raw mode with a muted output, so nothing typed is echoed;
+// piped input is read line by line as before.
+const mute = new Writable({ write: (_chunk, _enc, cb) => cb() })
+const rl = createInterface({ input: stdin, output: stdin.isTTY ? mute : undefined, terminal: stdin.isTTY })
+rl.on('SIGINT', () => process.exit(130))
 const lines = rl[Symbol.asyncIterator]()
 const readSecret = async (prompt) => {
   stdout.write(prompt)
@@ -25,8 +31,8 @@ const readSecret = async (prompt) => {
 }
 
 if (cmd === 'xpub') {
-  const mnemonic = (await readSecret('BIP39 mnemonic (12/24 words): ')).toLowerCase().replace(/\s+/g, ' ')
-  const passphrase = await readSecret('BIP39 passphrase (leave empty if none): ')
+  const mnemonic = (await readSecret('BIP39 mnemonic (12/24 words, not shown): ')).toLowerCase().replace(/\s+/g, ' ')
+  const passphrase = await readSecret('BIP39 passphrase (leave empty if none, not shown): ')
   rl.close()
   if (!validateMnemonic(mnemonic, wordlist)) {
     console.error('Invalid mnemonic (bad word or checksum).')

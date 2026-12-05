@@ -170,3 +170,75 @@ test('openStore on disk creates the file and reopens with data intact', async ()
   s2.close()
   rmSync(dir, { recursive: true, force: true })
 })
+
+test('events: logEvent appends an audit row per intent and round-trips BigInt data as strings', () => {
+  const store = openStore(':memory:')
+  store.insertIntent(base())
+  store.logEvent({ intentId: 'pi_1', type: 'payment.seen', at: NOW + 1, data: { txId: 'aa', valueUnits: 5n } })
+  store.logEvent({ intentId: 'pi_1', type: 'payment.paid', at: NOW + 2 })
+  const events = store.eventsForIntent('pi_1')
+  assert.deepEqual(events.map((e) => [e.type, e.at]), [['payment.seen', NOW + 1], ['payment.paid', NOW + 2]])
+  assert.deepEqual(events[0].data, { txId: 'aa', valueUnits: '5' })
+  assert.deepEqual(events[1].data, {})
+  assert.equal(events[0].intentId, 'pi_1')
+  assert.deepEqual(store.eventsForIntent('nope'), [])
+})
+
+test('payments: dropped flag round-trips, is updated on upsert and can be set directly', () => {
+  const store = openStore(':memory:')
+  store.insertIntent(base())
+  const p = { txId: 'aa'.repeat(32), intentId: 'pi_1', asset: 'USDT', from: 'TFrom', to: 'TTo', valueUnits: 1n, blockNumber: null, timestamp: NOW, confirmations: 0, confirmed: false, seenAt: NOW }
+  store.upsertPayment(p)
+  assert.equal(store.paymentsForIntent('pi_1')[0].dropped, false)
+  store.markPaymentDropped(p.txId, true)
+  assert.equal(store.paymentsForIntent('pi_1')[0].dropped, true)
+  // consecutive misses are counted; the tx showing up again resets them and revives it
+  assert.equal(store.bumpPaymentMisses(p.txId), 1)
+  assert.equal(store.bumpPaymentMisses(p.txId), 2)
+  assert.equal(store.paymentsForIntent('pi_1')[0].misses, 2)
+  store.upsertPayment({ ...p, blockNumber: 5, confirmations: 3 })
+  const got = store.paymentsForIntent('pi_1')[0]
+  assert.equal(got.dropped, false)
+  assert.equal(got.misses, 0)
+  assert.equal(got.blockNumber, 5)
+  // lookup by tx id spans every intent, whatever its status
+  store.insertIntent(base({ id: 'pi_2', status: 'paid' }))
+  store.upsertPayment({ ...p, txId: 'bb'.repeat(32), intentId: 'pi_2' })
+  const byTx = store.paymentsByTxIds(['aa'.repeat(32), 'bb'.repeat(32), 'cc'.repeat(32)])
+  assert.deepEqual([...byTx.keys()].sort(), ['aa'.repeat(32), 'bb'.repeat(32)])
+  assert.equal(byTx.get('bb'.repeat(32)).intentId, 'pi_2')
+  assert.equal(store.paymentsByTxIds([]).size, 0)
+})
+
+test('openStore migrates a database created before the dropped column and the events table existed', async () => {
+  const { mkdtempSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const Database = (await import('better-sqlite3')).default
+  const dir = mkdtempSync(join(tmpdir(), 'gw-migrate-'))
+  const file = join(dir, 'old.db')
+  const old = new Database(file)
+  old.exec(`
+    CREATE TABLE intents (id TEXT PRIMARY KEY, status TEXT NOT NULL, asset TEXT NOT NULL, amount_units INTEGER NOT NULL, expected_units INTEGER NOT NULL,
+      received_units INTEGER NOT NULL DEFAULT 0, address TEXT NOT NULL, address_index INTEGER, strategy TEXT NOT NULL, reference TEXT, description TEXT,
+      metadata TEXT NOT NULL DEFAULT '{}', webhook_url TEXT, success_url TEXT, cancel_url TEXT, confirmations INTEGER NOT NULL DEFAULT 0,
+      required_confirmations INTEGER NOT NULL, paid_late INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, paid_at INTEGER);
+    CREATE TABLE payments (tx_id TEXT PRIMARY KEY, intent_id TEXT NOT NULL REFERENCES intents(id) ON DELETE CASCADE, asset TEXT NOT NULL, from_address TEXT NOT NULL,
+      to_address TEXT NOT NULL, value_units INTEGER NOT NULL, block_number INTEGER, block_timestamp INTEGER NOT NULL, confirmations INTEGER NOT NULL DEFAULT 0,
+      confirmed INTEGER NOT NULL DEFAULT 0, seen_at INTEGER NOT NULL);
+    INSERT INTO intents (id, status, asset, amount_units, expected_units, address, strategy, required_confirmations, created_at, updated_at, expires_at)
+      VALUES ('pi_old', 'confirming', 'USDT', 1, 1, 'T1', 'static', 19, 1, 1, 2);
+    INSERT INTO payments (tx_id, intent_id, asset, from_address, to_address, value_units, block_timestamp, seen_at) VALUES ('tx1', 'pi_old', 'USDT', 'a', 'b', 1, 1, 1);
+  `)
+  old.close()
+  const store = openStore(file)
+  try {
+    assert.equal(store.paymentsForIntent('pi_old')[0].dropped, false)
+    assert.equal(store.paymentsForIntent('pi_old')[0].misses, 0)
+    store.logEvent({ intentId: 'pi_old', type: 'payment.confirming', at: 3 })
+    assert.equal(store.eventsForIntent('pi_old').length, 1)
+  } finally {
+    store.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

@@ -2,6 +2,8 @@
 
 Set `webhookUrl` when creating a payment. The gateway POSTs a JSON event to it for each status change and retries until your endpoint answers 2xx.
 
+The URL must be `http(s)`. **On mainnet it must not point at a loopback, private or link-local address** (`localhost` and `*.localhost`, `0/8`, `10/8`, `100.64/10`, `127/8`, `169.254/16`, `172.16/12`, `192.168/16`, `::`, `::1`, `fc00::/7`, `fe80::/10` and the IPv4-mapped forms of the IPv4 ranges): whoever holds a `payments:create` key would otherwise be able to make the gateway probe the host's own network. Testnets allow such targets so a store on `localhost` can be developed against a local gateway; `GATEWAY_ALLOW_PRIVATE_WEBHOOK_URLS=true|false` forces the policy either way (for example a mainnet gateway and store on one box, talking over loopback). Deliveries **never follow redirects**: a `3xx` answer is a failed attempt like any other.
+
 ## Events
 
 | type | when |
@@ -23,6 +25,8 @@ Set `webhookUrl` when creating a payment. The gateway POSTs a JSON event to it f
 }
 ```
 
+`data` is the merchant view of the intent ([API.md → PaymentIntent](API.md#paymentintent)) as it was at the moment of the event, with `payments[]`, **without** `events[]` and **without** `checkoutUrl`. Treat it as a notification: use `data.id` / `data.reference` to find your order, then read the current state from `GET /api/v1/payments/:id`.
+
 ## Headers
 
 ```
@@ -38,6 +42,18 @@ user-agent: tron-pay-gateway/0.1
 `v1 = HMAC-SHA256(secret, "<t>.<raw body>")`, hex. Verify against the **raw** request body (not re-serialised JSON), check `t` is within 5 minutes of your clock, compare in constant time.
 
 ### Node
+
+With the SDK, `parseWebhook` verifies and parses in one step and throws `GatewayError('bad_signature')` otherwise:
+
+```js
+import { parseWebhook } from 'tron-pay-gateway/client'
+app.post('/hooks/tron', express.raw({ type: 'application/json' }), (req, res) => {
+  const event = parseWebhook({ secret, header: req.get('x-tron-gateway-signature'), body: req.body.toString() }) // throws on a bad signature
+  res.sendStatus(200)
+})
+```
+
+Or the boolean verifier alone:
 
 ```js
 import { verifySignature } from 'tron-pay-gateway/webhooks'
@@ -73,12 +89,29 @@ function verify(string $secret, string $header, string $body): bool {
 
 ## Retries
 
-Attempts are made at: immediately, then +1 m, +5 m, +15 m, +1 h, +3 h, +6 h, +12 h, +24 h (8 retries ≈ 2 days). After that the delivery is marked `failed` and can be re-sent from the dashboard or `POST /api/v1/webhooks/:id/redeliver`. Every delivery is persisted in SQLite **before** the first attempt, so restarts never lose events.
+Attempts are made at: immediately, then +1 m, +5 m, +15 m, +1 h, +3 h, +6 h, +12 h, +24 h (8 retries ≈ 2 days). **Any non-2xx answer or timeout counts as a failure and is retried** — a 400 for a bad signature or a 3xx redirect included — so after rotating the secret, the deliveries that failed in between can simply be re-sent. After the last retry the delivery is marked `failed` and can be re-sent from the dashboard or `POST /api/v1/webhooks/:id/redeliver` (scope `webhooks:redeliver`). Every delivery is persisted in SQLite **before** the first attempt, so restarts never lose events.
 
-Your endpoint should respond within 10 s (the delivery timeout) — enqueue heavy work and return 200.
+Your endpoint should respond within 10 s (the delivery timeout) — enqueue heavy work and return 200. Return a 5xx on purpose when you could not act (your database or the gateway was unreachable): that is what makes the retry schedule work for you.
 
 ## Good practice
 
 - Treat `payment.paid` as the only fulfilment trigger; `confirming` is for UI.
-- Dedupe on `x-tron-gateway-delivery` (or `event.id`).
-- On receipt, optionally re-fetch `GET /api/v1/payments/:id` with your API key before fulfilling high-value orders.
+- Dedupe on `x-tron-gateway-delivery` (or `event.id`) before doing any work. Together with the 5-minute window on `t` this is the replay protection: a captured delivery cannot be presented again later, and one presented twice inside the window is recognised.
+- A token in the webhook URL's query string is fine: the gateway stores the full URL but logs only its origin and path.
+- Verify the signature, then **re-fetch `GET /api/v1/payments/:id`** before fulfilling — always, not only for high-value orders. The webhook says *when* to look; the API says *what is true*.
+
+## Testing your receiver
+
+You do not need to pay on a testnet to test the receiver. Sign a payload yourself with the secret and POST it:
+
+```js
+import { signPayload } from 'tron-pay-gateway/webhooks' // or 'tron-pay-gateway/client'
+const body = JSON.stringify({ id: 'evt_test', object: 'event', type: 'payment.paid', created: new Date().toISOString(), data: { id: 'pi_0000000000000000', reference: 'order-1', status: 'paid' } })
+await fetch('http://localhost:4100/hooks/tron', {
+  method: 'POST',
+  headers: { 'content-type': 'application/json', 'x-tron-gateway-signature': signPayload(process.env.GATEWAY_WEBHOOK_SECRET, body), 'x-tron-gateway-delivery': 'wh_test1' },
+  body,
+})
+```
+
+Expect 2xx for a good signature, 400 for a tampered one, and — because your handler re-fetches the intent — **no fulfilment** when the gateway does not actually know that intent as `paid`. To watch a real delivery end to end, create a pending intent with your `webhookUrl` and a short `expiresInMinutes`; `payment.expired` arrives when it lapses.

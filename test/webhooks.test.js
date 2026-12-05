@@ -23,18 +23,19 @@ test('signPayload / verifySignature round-trip, tolerance and tamper detection',
   assert.equal(verifySignature({ secret: SECRET, header: undefined, body, now: NOW }), false)
 })
 
-function dispatcher(responses) {
+function dispatcher(responses, { intent: row = intent, ...opts } = {}) {
   const store = openStore(':memory:')
-  store.insertIntent({ ...intent })
+  store.insertIntent({ ...row })
   const calls = []
+  const logs = []
   const fetch = async (url, init) => {
     calls.push({ url, init })
     const next = responses.shift()
     if (next instanceof Error) throw next
     return new Response('', { status: next })
   }
-  const d = new WebhookDispatcher({ store, secret: SECRET, fetch, now: () => NOW })
-  return { store, d, calls }
+  const d = new WebhookDispatcher({ store, secret: SECRET, fetch, now: () => NOW, log: (msg, meta) => logs.push({ msg, meta }), ...opts })
+  return { store, d, calls, logs }
 }
 
 test('enqueue builds a signed, well-formed event and deliverDue marks it delivered on 2xx', async () => {
@@ -123,4 +124,23 @@ test('every backoff step is used: the last retry waits 24 h and the attempt afte
   row = store.getWebhook(id)
   assert.equal(row.status, 'failed')
   assert.equal(row.attempts, BACKOFF_MS.length + 1)
+})
+
+test('deliveries never follow redirects: a 3xx answer is a failed attempt, not a hop to wherever Location points', async () => {
+  const { store, d, calls } = dispatcher([302])
+  const id = d.enqueue(intent, 'payment.paid')
+  assert.deepEqual(await d.deliverDue(), { delivered: 0, retried: 1, failed: 0 })
+  assert.equal(calls[0].init.redirect, 'manual')
+  assert.equal(store.getWebhook(id).lastStatus, 302)
+})
+
+test('log lines name the webhook endpoint without its query string', async () => {
+  const secretUrl = 'https://merchant.test/hook?token=do-not-log-me'
+  const { store, d, logs } = dispatcher([500], { intent: { ...intent, webhookUrl: secretUrl }, maxAttempts: 1 })
+  d.enqueue({ ...intent, webhookUrl: secretUrl }, 'payment.paid')
+  await d.deliverDue()
+  assert.equal(logs.length, 1)
+  assert.equal(logs[0].meta.url, 'https://merchant.test/hook')
+  assert.equal(JSON.stringify(logs).includes('do-not-log-me'), false)
+  assert.equal(store.getWebhook(store.listWebhooks()[0].id).url, secretUrl, 'the stored delivery keeps the full URL')
 })

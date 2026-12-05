@@ -119,7 +119,7 @@
     </div>
   </section>
 
-  <p class="foot">Payment <span class="mono" id="pid">__INTENT_ID__</span> · Powered by <a href="https://github.com/AQaddora/aqaddoura.com/tree/main/gateway" rel="noopener" target="_blank">tron-pay-gateway</a></p>
+  <p class="foot">Payment <span class="mono" id="pid">__INTENT_ID__</span> · Powered by <a href="https://github.com/AQaddora/tron-pay-gateway" rel="noopener" target="_blank">tron-pay-gateway</a></p>
 </main>
 
 <script>
@@ -181,7 +181,7 @@
       a.href = p.explorerUrl || '#'; a.target = '_blank'; a.rel = 'noopener'
       a.textContent = `${p.txId.slice(0, 10)}…${p.txId.slice(-6)}`
       const span = document.createElement('span')
-      span.textContent = `${p.amount} ${intent.asset} · ${p.confirmations} conf`
+      span.textContent = p.dropped ? `${p.amount} ${intent.asset} · dropped` : `${p.amount} ${intent.asset} · ${p.confirmations} conf`
       li.append(a, span)
       list.appendChild(li)
     }

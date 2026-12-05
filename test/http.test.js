@@ -1,7 +1,7 @@
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import express from 'express'
-import { createGateway } from '../src/index.js'
+import { createGateway, optionsFromEnv, trustProxyFromEnv } from '../src/index.js'
 
 const STATIC = 'TCtQo98CgmhvnkmNNMN8NF9TSoTUPcBjda'
 const API_KEY = 'gw_test_key_1234567890'
@@ -78,7 +78,11 @@ test('create -> fetch -> list -> public view -> qr -> checkout page', async () =
 
   const get = await api(`/api/v1/payments/${pi.id}`)
   assert.equal(get.status, 200)
-  assert.equal((await get.json()).reference, 'order-7')
+  const full = await get.json()
+  assert.equal(full.reference, 'order-7')
+  assert.deepEqual(full.events, [], 'audit trail is exposed to the merchant')
+  assert.equal((await api(`/api/v1/payments/${pi.id}/events`)).status, 200)
+  assert.deepEqual(await (await api(`/api/v1/payments/${pi.id}/events`)).json(), { items: [] })
   assert.equal((await api('/api/v1/payments/pi_missing')).status, 404)
 
   const list = await (await api('/api/v1/payments?status=pending&limit=10')).json()
@@ -166,8 +170,7 @@ test('dashboard shell and assets are served; unknown routes 404 as JSON under /a
   assert.equal((await missing.json()).error.code, 'not_found')
 })
 
-test('optionsFromEnv maps the documented variables and infers hd from an xpub', async () => {
-  const { optionsFromEnv } = await import('../src/index.js')
+test('optionsFromEnv maps the documented variables and infers hd from an xpub', () => {
   const o = optionsFromEnv({ GATEWAY_API_KEY: 'k'.repeat(20), GATEWAY_WEBHOOK_SECRET: 's'.repeat(20), GATEWAY_XPUB: 'xpub6abc', TRON_NETWORK: 'nile', GATEWAY_EXPIRED_GRACE_HOURS: '2', GATEWAY_BRAND_NAME: 'Shop' }, { root: '/srv', mount: '/pay', port: 4000 })
   assert.equal(o.strategy, 'hd')
   assert.equal(o.dbPath, '/srv/data/gateway.db')
@@ -183,4 +186,86 @@ test('createGateway refuses to start without secrets', () => {
   assert.throws(() => createGateway({ dbPath: ':memory:', webhookSecret: 'x', strategy: 'static', address: STATIC, client: new FakeClient() }), /apiKey/)
   assert.throws(() => createGateway({ dbPath: ':memory:', apiKey: 'x'.repeat(20), strategy: 'static', address: STATIC, client: new FakeClient() }), /webhookSecret/)
   assert.throws(() => createGateway({ dbPath: ':memory:', apiKey: 'short', webhookSecret: 'x'.repeat(20), strategy: 'static', address: STATIC, client: new FakeClient() }), /apiKey/)
+})
+
+test('watcher never spins: a missing or invalid poll interval falls back to the 10 s default', async () => {
+  const { gateway } = await boot() // boot() passes no pollIntervalMs, like the README example
+  assert.equal(gateway.watcher.config.pollIntervalMs, 10_000)
+  const bad = createGateway({ dbPath: ':memory:', apiKey: API_KEY, webhookSecret: 'whsec_test_secret_0123456789', strategy: 'static', address: STATIC, client: new FakeClient(), log: () => {}, pollIntervalMs: optionsFromEnv({ GATEWAY_POLL_INTERVAL_MS: 'abc' }).pollIntervalMs })
+  assert.equal(bad.watcher.config.pollIntervalMs, 10_000)
+  await bad.stop()
+})
+
+test('failed key checks are throttled per IP; the lock lifts when the window ends', async () => {
+  let clock = 1_800_000_000_000
+  const { base, api } = await boot({ now: () => clock })
+  const bad = () => fetch(`${base}/api/v1/payments`, { headers: { authorization: 'Bearer gwk_' + 'x'.repeat(40) } })
+  for (let i = 0; i < 30; i++) assert.equal((await fetch(`${base}/api/v1/payments`)).status, 401, 'a missing key is not a guess')
+  for (let i = 0; i < 30; i++) assert.equal((await bad()).status, 401)
+  const locked = await bad()
+  assert.equal(locked.status, 429)
+  assert.equal((await locked.json()).error.code, 'rate_limited')
+  assert.equal((await api('/api/v1/payments')).status, 429, 'the right key is locked out from that IP too')
+  clock += 15 * 60_000 + 1
+  assert.equal((await api('/api/v1/payments')).status, 200)
+  assert.equal((await bad()).status, 401, 'a fresh window starts counting again')
+})
+
+test('html pages ship a per-request nonce CSP; the dashboard cannot be framed or cached', async () => {
+  const { base, api } = await boot()
+  const pi = await (await api('/api/v1/payments', { method: 'POST', body: JSON.stringify({ amount: '1' }) })).json()
+  const page = await fetch(`${base}/pay/${pi.id}`)
+  const csp = page.headers.get('content-security-policy')
+  const nonce = /script-src 'nonce-([A-Za-z0-9+/=]+)'/.exec(csp)?.[1]
+  assert.ok(nonce, `csp carries a script nonce: ${csp}`)
+  const html = await page.text()
+  assert.match(html, new RegExp(`<script nonce="${nonce.replace(/[+/]/g, '\\$&')}">`))
+  assert.equal(html.includes('<script>'), false, 'every inline script is nonced')
+  assert.equal(page.headers.get('x-frame-options'), null, 'a merchant may embed the checkout')
+  const again = await fetch(`${base}/pay/${pi.id}`)
+  assert.notEqual(/nonce-([^']+)/.exec(again.headers.get('content-security-policy'))[1], nonce, 'nonces are per request')
+
+  const dash = await fetch(`${base}/dashboard`)
+  assert.match(dash.headers.get('content-security-policy'), /script-src 'nonce-.*frame-ancestors 'none'/)
+  assert.equal(dash.headers.get('x-frame-options'), 'DENY')
+  assert.equal(dash.headers.get('cache-control'), 'no-store')
+  assert.equal((await dash.text()).includes('<script>'), false)
+})
+
+test('webhookUrl on a private or loopback address is refused on mainnet unless the operator allows it', async () => {
+  class MainnetClient extends FakeClient { network = 'mainnet' }
+  const body = JSON.stringify({ amount: '1', webhookUrl: 'http://127.0.0.1:4100/hooks/tron' })
+  const strict = await boot({ client: new MainnetClient() })
+  const refused = await strict.api('/api/v1/payments', { method: 'POST', body })
+  assert.equal(refused.status, 400)
+  assert.equal((await refused.json()).error.field, 'webhookUrl')
+  assert.equal((await strict.api('/api/v1/payments', { method: 'POST', body: JSON.stringify({ amount: '1', webhookUrl: 'https://merchant.test/hook' }) })).status, 201)
+  const allowed = await boot({ client: new MainnetClient(), allowPrivateWebhookUrls: true })
+  assert.equal((await allowed.api('/api/v1/payments', { method: 'POST', body })).status, 201)
+  const testnet = await boot()
+  assert.equal((await testnet.api('/api/v1/payments', { method: 'POST', body })).status, 201, 'testnets allow loopback targets so local development works')
+})
+
+test('optionsFromEnv and trustProxyFromEnv map the hardening switches', () => {
+  assert.equal(optionsFromEnv({}).allowPrivateWebhookUrls, undefined, 'unset: decided by the network')
+  assert.equal(optionsFromEnv({ GATEWAY_ALLOW_PRIVATE_WEBHOOK_URLS: 'true' }).allowPrivateWebhookUrls, true)
+  assert.equal(optionsFromEnv({ GATEWAY_ALLOW_PRIVATE_WEBHOOK_URLS: '0' }).allowPrivateWebhookUrls, false)
+  assert.throws(() => optionsFromEnv({ GATEWAY_ALLOW_PRIVATE_WEBHOOK_URLS: 'maybe' }), /GATEWAY_ALLOW_PRIVATE_WEBHOOK_URLS/, 'a typo must not silently pick a side')
+  assert.equal(trustProxyFromEnv(undefined), 1, 'one reverse proxy, as in docs/DEPLOY.md')
+  assert.equal(trustProxyFromEnv('false'), false)
+  assert.equal(trustProxyFromEnv('2'), 2)
+  assert.equal(trustProxyFromEnv('loopback'), 'loopback')
+})
+
+test('secrets shorter than 32 characters are accepted but warned about', async () => {
+  const logs = []
+  const gw = createGateway({ dbPath: ':memory:', apiKey: 'k'.repeat(16), webhookSecret: 's'.repeat(48), strategy: 'static', address: STATIC, client: new FakeClient(), log: (msg, meta) => logs.push([msg, meta]) })
+  await gw.stop()
+  assert.equal(logs.filter(([m]) => /apiKey.*32/.test(m)).length, 1)
+  assert.equal(logs.some(([m]) => /webhookSecret/.test(m)), false)
+  assert.equal(JSON.stringify(logs).includes('k'.repeat(16)), false, 'the warning never prints the secret')
+  const quiet = []
+  const ok = createGateway({ dbPath: ':memory:', apiKey: 'k'.repeat(48), webhookSecret: 's'.repeat(48), strategy: 'static', address: STATIC, client: new FakeClient(), log: (msg) => quiet.push(msg) })
+  await ok.stop()
+  assert.equal(quiet.some((m) => /32/.test(m)), false)
 })
