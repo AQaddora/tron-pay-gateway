@@ -3,11 +3,14 @@
 # monorepo this nested file is inert; GitHub only reads .github/ at the root.
 # Unit tests never touch the network; the read-only Nile replay runs on a
 # schedule and on demand only, so a TronGrid hiccup can never block a merge.
+# Actions are pinned to commit SHAs (Dependabot bumps them); `secrets` and
+# `audit` run on every push and pull request.
 name: ci
 
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
   schedule:
     - cron: '17 4 * * 1' # Mondays 04:17 UTC, live Nile replay
@@ -21,6 +24,31 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  secrets:
+    name: no secrets in the history
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # gitleaks scans every commit, not just the tip
+      - uses: gitleaks/gitleaks-action@ff98106e4c7b2bc287b24eaf42907196329070c7 # v2.3.9
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  audit:
+    name: dependency audit
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm audit --omit=dev --audit-level=high
+      - run: npm audit --omit=dev --audit-level=critical # zod advisory via the MCP SDK is accepted for 0.1 (docs/SECURITY_REVIEW.md A-3)
+        working-directory: mcp
+
   test:
     name: tests (node ${{ matrix.node }})
     if: github.event_name != 'schedule'
@@ -30,23 +58,47 @@ jobs:
       matrix:
         node: [20, 22]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
       - run: npm test
-      - name: package is publishable
-        run: npm pack --dry-run
+      - name: SDK type declarations match a TypeScript consumer
+        run: npm run typecheck
+      - name: package is publishable and ships no secrets or data
+        run: |
+          npm pack --dry-run --json > /tmp/pack.json
+          node -e 'const f=require("/tmp/pack.json")[0].files.map(x=>x.path); const bad=f.filter(p=>/(^|\/)\.env$|\.db|^test\/|node_modules/.test(p)); if(bad.length){console.error("unexpected files in the tarball:",bad);process.exit(1)}; console.log(f.length,"files")'
+
+  mcp:
+    name: MCP server (mcp/)
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mcp
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: |
+            mcp/package-lock.json
+            package-lock.json
+      - run: npm ci --prefix ..
+      - run: npm ci
+      - run: npm test
 
   live-nile:
     name: read-only replay against Nile testnet
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 20
           cache: npm

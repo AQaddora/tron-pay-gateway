@@ -1,0 +1,16 @@
+# Public repository (AQaddora/tron-pay-gateway): keeps the lockfiles and the
+# SHA-pinned actions current. Security updates open immediately; the rest is
+# batched weekly. Inert inside the monorepo (GitHub reads only the root .github/).
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: weekly, day: monday }
+    groups: { gateway-deps: { patterns: ['*'] } }
+  - package-ecosystem: npm
+    directory: /mcp
+    schedule: { interval: weekly, day: monday }
+    groups: { mcp-deps: { patterns: ['*'] } }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly, day: monday }

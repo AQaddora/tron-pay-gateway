@@ -68,7 +68,7 @@ The gateway is **receive-only**. No hot wallet, no private key, no mnemonic in t
 
 | Secret | Use | Rules |
 | --- | --- | --- |
-| `GATEWAY_API_KEY` | master key: merchant API + dashboard + minting scoped keys (`Authorization: Bearer` or `x-api-key`) | ≥ 16 chars or refuse to start; constant-time compare; never logged; dashboard keeps it in `sessionStorage`; stays on the gateway host and the operator's machine |
+| `GATEWAY_API_KEY` | master key: merchant API + dashboard + minting scoped keys (`Authorization: Bearer` or `x-api-key`) | ≥ 16 chars or refuse to start (warned below 32); compared over SHA-256 digests in constant time, so neither content nor length leaks; never logged; dashboard keeps it in `sessionStorage`; stays on the gateway host and the operator's machine |
 | scoped keys (`gwk_…`, table `api_keys`) | what stores, CI jobs and agents hold: a subset of the merchant API per key (D18) | ≈ 206 bits random; only the SHA-256 is stored, plaintext shown once; scopes checked on every endpoint; revocation immediate; `keys:manage` is not grantable; `lastUsedAt` for hygiene (`docs/KEYS.md`) |
 | `GATEWAY_WEBHOOK_SECRET` | HMAC for outbound webhooks | ≥ 16 chars; the merchant backend holds the same value; rotate both sides together |
 | `TRON_API_KEY` | TronGrid rate limits | optional, read-only |
@@ -78,14 +78,15 @@ All come from the environment; `.env` is git-ignored and `.env.example` holds pl
 ### 5.3 Attack surface and controls
 
 - Public endpoints expose only what the checkout needs and are rate-limited per IP. Intent ids are 16 random base-36 chars from `crypto.randomBytes` (≈ 82 bits), so enumeration is impractical.
-- Merchant endpoints sit behind the API key. The host site also rate-limits its own checkout creation per IP because each call in `hd` mode consumes an address index.
+- Merchant endpoints sit behind the API key; thirty wrong keys from one IP in 15 minutes lock that IP out until the window ends. The host site also rate-limits its own checkout creation per IP because each call in `hd` mode consumes an address index.
+- The checkout and dashboard pages ship a per-request nonce CSP (`default-src 'none'`); the dashboard also refuses to be framed or cached, since it holds the pasted key in `sessionStorage`.
 - `GATEWAY_MAX_AMOUNT` caps typo-sized intents (the first store caps at 5 000).
-- `webhookUrl` must be `http(s)`. In the single-merchant model this is a self-harm surface, not a tenant-isolation one; multi-tenant mode would need an allowlist (*later*).
+- `webhookUrl` must be `http(s)` and, on mainnet, must not resolve literally to a loopback, private or link-local address (`GATEWAY_ALLOW_PRIVATE_WEBHOOK_URLS` overrides); deliveries never follow redirects; logs show the endpoint without its query string. A stolen `payments:create` key therefore cannot aim signed POSTs at the host's own network. Public hostnames that resolve to private addresses are not checked (no DNS at validation time); a multi-tenant mode would need a per-key allowlist (*later*).
 - Inbound replay on the merchant side: timestamp tolerance (5 min) plus the stable `x-tron-gateway-delivery` id for idempotency.
 - Chain data is trusted from the configured node; a merchant who distrusts TronGrid runs java-tron and sets `TRON_BASE_URL`. Confirmations, not "seen", gate `paid`.
-- TLS in front (nginx in `docs/DEPLOY.md`); without it the API key is on the wire. Seven runtime dependencies, pinned by lockfile.
+- TLS in front (nginx in `docs/DEPLOY.md`); without it the API key is on the wire. `GATEWAY_TRUST_PROXY` must match the proxy chain or `X-Forwarded-For` can be spoofed past the per-IP limits. Seven runtime dependencies, pinned by lockfile; CI pins actions to commit SHAs, runs gitleaks over the full history and `npm audit` on every push.
 
-Disclosure policy: [`SECURITY.md`](SECURITY.md).
+Disclosure policy: [`SECURITY.md`](SECURITY.md). Release review with every finding: [`docs/SECURITY_REVIEW.md`](docs/SECURITY_REVIEW.md).
 
 ## 6. Network switch: mainnet vs Nile via config
 

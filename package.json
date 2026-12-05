@@ -31,6 +31,7 @@
     "ARCHITECTURE.md",
     "CONTRIBUTING.md",
     "SECURITY.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "engines": {

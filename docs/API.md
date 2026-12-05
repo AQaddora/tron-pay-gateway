@@ -9,7 +9,7 @@ Merchant endpoints under `/api/v1/*` (except `/api/v1/public/*`) require an API 
 ```
 Authorization: Bearer <key>
 ```
-or `X-Api-Key: <key>`. Missing/invalid/revoked → `401 { "error": { "code": "unauthorized" } }`.
+or `X-Api-Key: <key>`. Missing/invalid/revoked → `401 { "error": { "code": "unauthorized" } }`. Thirty wrong keys from one IP within 15 minutes lock that IP out of `/api/v1/*` for the rest of the window: every request, even with the right key, gets `429 { "error": { "code": "rate_limited" } }` until it ends.
 
 Two kinds of key work here:
 
@@ -82,7 +82,7 @@ Live orders win over expired ones in the grace window. Once a transfer is credit
   "reference": "order-1042",      // optional, ≤ 200 chars
   "description": "Consulting",    // optional, ≤ 500 chars, shown on checkout
   "metadata": { "email": "…" },   // optional object, ≤ 4 KB, never shown to the customer
-  "webhookUrl": "https://…",      // optional http(s)
+  "webhookUrl": "https://…",      // optional http(s); loopback/private/link-local hosts refused on mainnet (see WEBHOOKS.md)
   "successUrl": "https://…/thanks?pi={id}", // optional; "{id}" is replaced with the new intent id (also in cancelUrl and reference)
   "cancelUrl": "https://…",       // optional
   "expiresInMinutes": 30          // optional, 1 … 10080
@@ -132,9 +132,9 @@ Returns `201 PaymentIntent`. Validation runs before any address index or amount 
 ### Public (no key, CORS `*`, rate-limited)
 
 - `GET /api/v1/public/payments/:id` — the subset the checkout page needs: `id status asset network amount receivedAmount address addressUrl description reference confirmations requiredConfirmations exactAmountRequired successUrl cancelUrl createdAt expiresAt paidAt payments[] branding`
-- `GET /pay/:id` — hosted checkout page
+- `GET /pay/:id` — hosted checkout page (per-request nonce CSP; embeddable by the merchant)
 - `GET /pay/:id/qr.svg` — QR of the deposit address
-- `GET /dashboard` — merchant dashboard (asks for the API key client-side)
+- `GET /dashboard` — merchant dashboard (asks for the API key client-side; CSP with `frame-ancestors 'none'`, `X-Frame-Options: DENY`, never cached)
 - `GET /health` — `{ ok, network, strategy, requiredConfirmations, watcher }`; `ok` is `true` whenever the process answers, `watcher: { ticks, errors, lastError, lastTickAt, matched, unmatched, dropped }` tells you whether chain polling is healthy
 
 ### Documentation (no key)

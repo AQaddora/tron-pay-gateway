@@ -2,6 +2,8 @@
 
 Set `webhookUrl` when creating a payment. The gateway POSTs a JSON event to it for each status change and retries until your endpoint answers 2xx.
 
+The URL must be `http(s)`. **On mainnet it must not point at a loopback, private or link-local address** (`127.0.0.1`, `localhost`, `10/8`, `172.16/12`, `192.168/16`, `169.254/16`, `::1`, `fc00::/7`, `fe80::/10` and their IPv4-mapped forms): whoever holds a `payments:create` key would otherwise be able to make the gateway probe the host's own network. Testnets allow such targets so a store on `localhost` can be developed against a local gateway; `GATEWAY_ALLOW_PRIVATE_WEBHOOK_URLS=true|false` forces the policy either way (for example a mainnet gateway and store on one box, talking over loopback). Deliveries **never follow redirects**: a `3xx` answer is a failed attempt like any other.
+
 ## Events
 
 | type | when |
@@ -87,14 +89,15 @@ function verify(string $secret, string $header, string $body): bool {
 
 ## Retries
 
-Attempts are made at: immediately, then +1 m, +5 m, +15 m, +1 h, +3 h, +6 h, +12 h, +24 h (8 retries ≈ 2 days). **Any non-2xx answer or timeout counts as a failure and is retried** — a 400 for a bad signature included — so after rotating the secret, the deliveries that failed in between can simply be re-sent. After the last retry the delivery is marked `failed` and can be re-sent from the dashboard or `POST /api/v1/webhooks/:id/redeliver` (scope `webhooks:redeliver`). Every delivery is persisted in SQLite **before** the first attempt, so restarts never lose events.
+Attempts are made at: immediately, then +1 m, +5 m, +15 m, +1 h, +3 h, +6 h, +12 h, +24 h (8 retries ≈ 2 days). **Any non-2xx answer or timeout counts as a failure and is retried** — a 400 for a bad signature or a 3xx redirect included — so after rotating the secret, the deliveries that failed in between can simply be re-sent. After the last retry the delivery is marked `failed` and can be re-sent from the dashboard or `POST /api/v1/webhooks/:id/redeliver` (scope `webhooks:redeliver`). Every delivery is persisted in SQLite **before** the first attempt, so restarts never lose events.
 
 Your endpoint should respond within 10 s (the delivery timeout) — enqueue heavy work and return 200. Return a 5xx on purpose when you could not act (your database or the gateway was unreachable): that is what makes the retry schedule work for you.
 
 ## Good practice
 
 - Treat `payment.paid` as the only fulfilment trigger; `confirming` is for UI.
-- Dedupe on `x-tron-gateway-delivery` (or `event.id`) before doing any work.
+- Dedupe on `x-tron-gateway-delivery` (or `event.id`) before doing any work. Together with the 5-minute window on `t` this is the replay protection: a captured delivery cannot be presented again later, and one presented twice inside the window is recognised.
+- A token in the webhook URL's query string is fine: the gateway stores the full URL but logs only its origin and path.
 - Verify the signature, then **re-fetch `GET /api/v1/payments/:id`** before fulfilling — always, not only for high-value orders. The webhook says *when* to look; the API says *what is true*.
 
 ## Testing your receiver

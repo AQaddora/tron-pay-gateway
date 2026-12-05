@@ -28,6 +28,7 @@ Key facts for agents:
 - [Deploy](https://raw.githubusercontent.com/AQaddora/tron-pay-gateway/main/docs/DEPLOY.md): systemd + nginx, mainnet checklist, backups, TronGrid keys, own node.
 - [Integration example: aqaddoura.com store](https://raw.githubusercontent.com/AQaddora/tron-pay-gateway/main/docs/INTEGRATION.md): How the first live store is wired, in-process.
 - [Security policy](https://raw.githubusercontent.com/AQaddora/tron-pay-gateway/main/SECURITY.md): Scope, reporting, operator hardening checklist.
+- [Security review (v0.1.0)](https://raw.githubusercontent.com/AQaddora/tron-pay-gateway/main/docs/SECURITY_REVIEW.md): What was reviewed before the first release, every finding with its fix or the reason it was accepted, how to re-run the checks.
 
 ## Design
 

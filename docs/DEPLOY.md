@@ -49,6 +49,8 @@ server {
 
 Set `GATEWAY_PUBLIC_URL=https://pay.example.com` so `checkoutUrl` is right.
 
+`GATEWAY_TRUST_PROXY` tells Express how many proxies to trust for the client address (default `1`, i.e. exactly this nginx). Behind two hops (a CDN and nginx) set `2`; with Node exposed directly set `false` — otherwise anyone can send `X-Forwarded-For` and sidestep the per-IP limits.
+
 ## Inside an existing Express app
 
 See the README "Use it as a library" section and [`INTEGRATION.md`](INTEGRATION.md). The host app owns the port, TLS and process management; the gateway owns its own SQLite file.
@@ -61,6 +63,9 @@ See the README "Use it as a library" section and [`INTEGRATION.md`](INTEGRATION.
 - [ ] `static`: send yourself 1 USDT first and confirm the dashboard sees it
 - [ ] `GATEWAY_REQUIRED_CONFIRMATIONS=19` (or more for very large tickets)
 - [ ] `GATEWAY_MAX_AMOUNT` set to something sane
+- [ ] `GATEWAY_TRUST_PROXY` matches your proxy chain; TLS terminates in front
+- [ ] `GATEWAY_ALLOW_PRIVATE_WEBHOOK_URLS` left unset (mainnet refuses loopback/private webhook targets) unless the store really lives on the same box
+- [ ] Secrets came from `openssl rand -hex 24` (the gateway warns below 32 characters); stores and agents hold scoped keys, not the master key
 - [ ] `TRON_API_KEY` from [trongrid.io](https://www.trongrid.io) — the free anonymous tier is rate-limited and shared
 - [ ] Webhook endpoint verifies signatures and is idempotent
 - [ ] Back up `data/gateway.db` (it is the whole state: intents, payments, webhook log, next HD index)

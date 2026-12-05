@@ -77,4 +77,10 @@ Mint the new key, deploy it, confirm `lastUsedAt` on the old key stops moving, r
 
 ## The master key
 
-`GATEWAY_API_KEY` is read from the environment, compared in constant time, never stored. It unlocks everything including key management and the dashboard. Keep it on the gateway host and the operator's machine only. Rotating it means changing the environment variable and restarting; scoped keys are unaffected.
+`GATEWAY_API_KEY` is read from the environment, compared in constant time (over SHA-256 digests, so neither its content nor its length leaks), never stored. It unlocks everything including key management and the dashboard. Keep it on the gateway host and the operator's machine only. Rotating it means changing the environment variable and restarting; scoped keys are unaffected.
+
+The dashboard works with a scoped key too: mint one with `payments:create,payments:read,webhooks:read,webhooks:redeliver,stats:read` for day-to-day use and keep the master key for minting. The key pasted into the dashboard lives in the tab's `sessionStorage` until the tab closes or you log out.
+
+## Lockout
+
+Thirty wrong keys from one IP within 15 minutes lock that IP out of the merchant API (`429 rate_limited`) until the window ends — a scanner cannot hammer the key table, and a short master key is not guessable at network speed. Scoped keys carry ≈ 206 bits and are not guessable at any speed.

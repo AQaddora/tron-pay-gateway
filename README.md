@@ -193,6 +193,8 @@ node bin/apikeys.js create --name "shop backend" --scopes payments:create,paymen
 - [`docs/WEBHOOKS.md`](docs/WEBHOOKS.md) — events, signature scheme, retry schedule, verification in Node/Python/PHP
 - [`llms.txt`](llms.txt) — the documentation index for agents (also served live at `<mount>/llms.txt`)
 - [`docs/DEPLOY.md`](docs/DEPLOY.md) — systemd + nginx, mainnet checklist, backups, TronGrid keys, running your own node
+- [`docs/SECURITY_REVIEW.md`](docs/SECURITY_REVIEW.md) — the v0.1.0 security review: findings, fixes, accepted risks
+- [`CHANGELOG.md`](CHANGELOG.md) — what changed in each release
 - [`docs/INTEGRATION.md`](docs/INTEGRATION.md) — how aqaddoura.com wires its store to the gateway
 - [`.env.example`](.env.example) — all configuration, documented
 
@@ -214,7 +216,7 @@ Layout and the reasons behind it: [`ARCHITECTURE.md`](ARCHITECTURE.md#7-repo-lay
 
 ## Security
 
-The gateway is receive-only: no private key, no hot wallet — `hd` holds an xpub, `static` holds an address. Threat model, secrets and controls: [`ARCHITECTURE.md` §5](ARCHITECTURE.md#5-security-model). Report vulnerabilities privately: [`SECURITY.md`](SECURITY.md).
+The gateway is receive-only: no private key, no hot wallet — `hd` holds an xpub, `static` holds an address. Threat model, secrets and controls: [`ARCHITECTURE.md` §5](ARCHITECTURE.md#5-security-model). The pre-release review, finding by finding: [`docs/SECURITY_REVIEW.md`](docs/SECURITY_REVIEW.md). Report vulnerabilities privately: [`SECURITY.md`](SECURITY.md).
 
 ## Roadmap
 

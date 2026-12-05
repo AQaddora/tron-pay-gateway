@@ -25,6 +25,7 @@ export const DOCS = [
   { section: 'Operate', title: 'Deploy', file: 'docs/DEPLOY.md', summary: 'systemd + nginx, mainnet checklist, backups, TronGrid keys, own node.' },
   { section: 'Operate', title: 'Integration example: aqaddoura.com store', file: 'docs/INTEGRATION.md', summary: 'How the first live store is wired, in-process.' },
   { section: 'Operate', title: 'Security policy', file: 'SECURITY.md', summary: 'Scope, reporting, operator hardening checklist.' },
+  { section: 'Operate', title: 'Security review (v0.1.0)', file: 'docs/SECURITY_REVIEW.md', summary: 'What was reviewed before the first release, every finding with its fix or the reason it was accepted, how to re-run the checks.' },
   { section: 'Design', title: 'Architecture', file: 'ARCHITECTURE.md', summary: 'Design record: stack, payment flow, data model, security model, decisions log.' },
 ]
 
